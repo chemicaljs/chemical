@@ -1,4 +1,5 @@
 <script>
+  import { untrack } from "svelte";
   import Chemical from "chemicaljs/Chemical";
   import { InternalUrlsPlugin } from "chemicaljs/InternalUrlsPlugin";
   import {
@@ -16,8 +17,98 @@
 
   let chemical = $state();
   let ready = $state(false);
+  $effect(() => {
+    if (chemical) window.chemical = chemical;
+  });
   let tabs = $state();
   let orientation = $state("horizontal");
+  let installedExtensions = $state([]);
+  let extensionsMenuOpen = $state(false);
+  let installInput;
+
+  // Chrome-style "pinned" extensions live in the toolbar; the puzzle menu toggles this.
+  const PINNED_KEY = "chemical:pinned-extensions";
+  const extensionGlyph =
+    "M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-2 .9-2 2v3.8h1.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7s2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z";
+  const pinGlyph =
+    "M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5v6h2v-6h5v-2c-1.66 0-3-1.34-3-3z";
+
+  function loadPinned() {
+    try {
+      const ids = JSON.parse(localStorage.getItem(PINNED_KEY) ?? "[]");
+      return Array.isArray(ids) ? ids : [];
+    } catch {
+      return [];
+    }
+  }
+  let pinnedIds = $state(loadPinned());
+  function savePinned() {
+    try {
+      localStorage.setItem(PINNED_KEY, JSON.stringify(pinnedIds));
+    } catch {}
+  }
+  function isPinned(id) {
+    return pinnedIds.includes(id);
+  }
+  function togglePinned(id) {
+    pinnedIds = isPinned(id)
+      ? pinnedIds.filter((pinned) => pinned !== id)
+      : [...pinnedIds, id];
+    savePinned();
+  }
+
+  // keep the extension list in sync (Sapphire notifies on install/enable/etc.)
+  $effect(() => {
+    if (!ready || !chemical?.extensions) return;
+    const sync = () => {
+      const list = chemical.extensions.getInstalledExtensions();
+      const known = new Set(untrack(() => pinnedIds));
+      const added = list.filter((ext) => !known.has(ext.id)).map((ext) => ext.id);
+      installedExtensions = list;
+      // newly installed extensions show in the toolbar by default
+      if (added.length) {
+        pinnedIds = [...known, ...added];
+        savePinned();
+      }
+    };
+    sync();
+    return chemical.extensions.onChange(sync);
+  });
+
+  async function toggleExtensionEnabled(ext) {
+    try {
+      await chemical.extensions.setExtensionEnabled(ext.id, !ext.enabled);
+    } catch (err) {
+      console.error("Failed to toggle extension", err);
+    }
+  }
+
+  async function toggleExtensionPopup(ext, anchor) {
+    extensionsMenuOpen = false;
+    if (!ext.enabled) return;
+    if (chemical.extensions.popups?.has?.(ext.id)) {
+      chemical.extensions.closePopup(ext.id);
+      return;
+    }
+    if (ext.hasPopup) {
+      await chemical.extensions.openPopup(ext.id, undefined, { anchor });
+    } else {
+      chemical.extensions.clickAction(ext.id);
+    }
+  }
+
+  async function installExtension(e) {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      await chemical.extensions.installExtension(await file.arrayBuffer(), file.name);
+      installedExtensions = chemical.extensions.getInstalledExtensions();
+    } catch (err) {
+      console.error("Failed to install extension", err);
+    }
+    input.value = "";
+  }
 
   import About from "./About.svelte";
 
@@ -38,7 +129,30 @@
   });
 </script>
 
-<Chemical bind:this={chemical} bind:ready plugins={[internalUrls]} />
+<Chemical bind:this={chemical} bind:ready plugins={[internalUrls]} extensions />
+
+<svelte:window
+  onpointerdown={(e) => {
+    if (
+      extensionsMenuOpen &&
+      !e.target?.closest?.(".extensions-menu, .extensions-toggle")
+    ) {
+      extensionsMenuOpen = false;
+    }
+  }}
+  onkeydown={(e) => {
+    if (e.key === "Escape") extensionsMenuOpen = false;
+  }}
+/>
+
+<input
+  bind:this={installInput}
+  class="extension-install-input"
+  type="file"
+  accept=".crx,.zip"
+  aria-label="Install extension"
+  onchange={installExtension}
+/>
 
 <div class="browser" data-orientation={orientation}>
   <Tabs bind:this={tabs} {chemical} {ready} persist>
@@ -82,6 +196,102 @@
           <AddressBar class="address" placeholder="Search or enter URL" />
           <Autocomplete class="suggestions" />
         </div>
+
+        {#if ready && chemical?.extensions}
+          <div class="extension-toolbar">
+            {#each installedExtensions.filter((ext) => ext.enabled && isPinned(ext.id)) as ext (ext.id)}
+              <button
+                type="button"
+                class="extension-action"
+                aria-label={ext.title || ext.name}
+                title={ext.title || ext.name}
+                onclick={(e) => toggleExtensionPopup(ext, e.currentTarget)}
+              >
+                {#if ext.iconUrl}
+                  <img src={ext.iconUrl} alt="" />
+                {:else}
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={extensionGlyph} />
+                  </svg>
+                {/if}
+                {#if ext.badgeText}
+                  <span
+                    class="extension-badge"
+                    style:background-color={ext.badgeColor || "#db4437"}
+                    style:color={ext.badgeTextColor || "#fff"}
+                  >
+                    {ext.badgeText}
+                  </span>
+                {/if}
+              </button>
+            {/each}
+
+            <button
+              type="button"
+              class="extensions-toggle"
+              aria-label="Extensions"
+              aria-expanded={extensionsMenuOpen}
+              title="Extensions"
+              onclick={() => (extensionsMenuOpen = !extensionsMenuOpen)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d={extensionGlyph} />
+              </svg>
+            </button>
+
+            {#if extensionsMenuOpen}
+              <div class="extensions-menu" role="menu" aria-label="Extensions">
+                <div class="extensions-menu-title">Extensions</div>
+                {#if installedExtensions.length === 0}
+                  <div class="extensions-menu-empty">No extensions installed</div>
+                {/if}
+                {#each installedExtensions as ext (ext.id)}
+                  <div class="extension-menu-item" role="menuitem">
+                    <span class="extension-menu-icon">
+                      {#if ext.iconUrl}
+                        <img src={ext.iconUrl} alt="" />
+                      {:else}
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d={extensionGlyph} />
+                        </svg>
+                      {/if}
+                    </span>
+                    <span class="extension-menu-text">
+                      <span class="extension-menu-name">{ext.name}</span>
+                      <span class="extension-menu-sub">
+                        {ext.enabled ? `Version ${ext.version}` : "Disabled"}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      class="extension-menu-button"
+                      title={isPinned(ext.id) ? "Hide from toolbar" : "Show in toolbar"}
+                      aria-label={isPinned(ext.id) ? "Hide from toolbar" : "Show in toolbar"}
+                      onclick={() => togglePinned(ext.id)}
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d={pinGlyph} />
+                      </svg>
+                    </button>
+                    <label class="extension-switch" title={ext.enabled ? "Disable" : "Enable"}>
+                      <input
+                        type="checkbox"
+                        checked={ext.enabled}
+                        onchange={() => toggleExtensionEnabled(ext)}
+                      />
+                      <span class="extension-switch-track"></span>
+                    </label>
+                  </div>
+                {/each}
+                <div class="extensions-menu-footer">
+                  <button type="button" onclick={() => installInput?.click()}>
+                    Install extension…
+                  </button>
+                </div>
+              </div>
+            {/if}
+          </div>
+        {/if}
 
         <button
           type="button"
@@ -401,5 +611,222 @@
     width: 100%;
     height: 100%;
     border: none;
+  }
+
+  /* Chrome-style extension toolbar */
+  .extension-install-input {
+    display: none;
+  }
+
+  .toolbar .extension-toolbar {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+    margin-left: auto;
+  }
+
+  .toolbar .extension-action,
+  .toolbar .extensions-toggle {
+    width: 30px;
+    height: 30px;
+    padding: 5px;
+    border-radius: 7px;
+    color: #c4c7c5;
+  }
+
+  .toolbar .extension-action img,
+  .toolbar .extension-action svg,
+  .toolbar .extensions-toggle svg {
+    display: block;
+    width: 18px;
+    height: 18px;
+    object-fit: contain;
+    fill: currentColor;
+  }
+
+  .toolbar .extension-action:hover,
+  .toolbar .extensions-toggle:hover,
+  .toolbar .extensions-toggle[aria-expanded="true"] {
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+  }
+
+  .extension-badge {
+    position: absolute;
+    right: -3px;
+    bottom: -2px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    border-radius: 7px;
+    box-shadow: 0 0 0 1px #3c3c3c;
+    font-size: 9px;
+    font-weight: 600;
+    line-height: 14px;
+    text-align: center;
+  }
+
+  .extensions-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 40;
+    width: 320px;
+    padding: 8px 0;
+    border: 1px solid #3f4043;
+    border-radius: 12px;
+    background: #292a2d;
+    color: #e8eaed;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+    font-size: 13px;
+  }
+
+  .extensions-menu::before {
+    content: "";
+    position: absolute;
+    top: -7px;
+    right: 11px;
+    width: 12px;
+    height: 12px;
+    background: #292a2d;
+    border-top: 1px solid #3f4043;
+    border-left: 1px solid #3f4043;
+    transform: rotate(45deg);
+  }
+
+  .extensions-menu-title {
+    padding: 4px 16px 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .extensions-menu-empty {
+    padding: 8px 16px;
+    color: #9aa0a6;
+  }
+
+  .extension-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px 6px 16px;
+  }
+
+  .extension-menu-item:hover {
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .extension-menu-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+  }
+
+  .extension-menu-icon img,
+  .extension-menu-icon svg {
+    width: 20px;
+    height: 20px;
+    object-fit: contain;
+    fill: #9aa0a6;
+  }
+
+  .extension-menu-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .extension-menu-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .extension-menu-sub {
+    color: #9aa0a6;
+    font-size: 11px;
+  }
+
+  .toolbar .extension-menu-button {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+  }
+
+  .extension-menu-button svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+  }
+
+  .extension-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+
+  .extension-switch input {
+    position: absolute;
+    width: 0;
+    height: 0;
+    opacity: 0;
+  }
+
+  .extension-switch-track {
+    position: relative;
+    width: 32px;
+    height: 18px;
+    border-radius: 9px;
+    background: #5f6368;
+    transition: background 0.15s;
+  }
+
+  .extension-switch-track::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #ffffff;
+    transition: transform 0.15s;
+  }
+
+  .extension-switch input:checked + .extension-switch-track {
+    background: #8ab4f8;
+  }
+
+  .extension-switch input:checked + .extension-switch-track::after {
+    transform: translateX(14px);
+  }
+
+  .extensions-menu-footer {
+    margin-top: 6px;
+    padding: 8px 10px 2px;
+    border-top: 1px solid #3f4043;
+  }
+
+  .extensions-menu-footer button {
+    width: 100%;
+    height: 32px;
+    border: 0;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #e8eaed;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .extensions-menu-footer button:hover {
+    background: rgba(255, 255, 255, 0.14);
   }
 </style>

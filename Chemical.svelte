@@ -18,6 +18,7 @@
     onready = undefined,
     plugins: defaultPlugins = [],
     adblock: defaultAdblock = undefined,
+    extensions: extensionsProp = false,
   } = $props();
 
   let defaultConfig;
@@ -29,6 +30,7 @@
   let EventHandlerPlugin;
   let LinkHandlerPlugin;
   let AdblockPlugin;
+  let ExtensionsPlugin;
 
   let controller;
   let scramjetLoaded = $state(false);
@@ -36,6 +38,7 @@
   let initializing = false;
   let currentTransport = transport;
   let currentWisp = wisp;
+  let extensionsPlugin = $state(null);
 
   async function createTransport(kind = transport, wispUrl = wisp) {
     let instance;
@@ -51,12 +54,13 @@
   }
 
   async function initialize() {
-    const [scramjetMod, controllerMod, utilsMod, adblockMod] =
+    const [scramjetMod, controllerMod, utilsMod, adblockMod, extensionsMod] =
       await Promise.all([
         import("@mercuryworkshop/scramjet"),
         import("@mercuryworkshop/scramjet-controller"),
         import("@mercuryworkshop/scramjet-utils"),
         import("./AdblockPlugin.js"),
+        import("./ExtensionsPlugin.js"),
       ]);
 
     ({ defaultConfig } = scramjetMod);
@@ -69,6 +73,7 @@
       LinkHandlerPlugin,
     } = utilsMod);
     ({ AdblockPlugin } = adblockMod);
+    ({ ExtensionsPlugin } = extensionsMod);
 
     ManagedPlugin =
       controllerMod.ManagedPlugin ??
@@ -87,8 +92,26 @@
     });
 
     await controller.wait();
+    setupExtensions();
     ready = true;
     onready?.();
+  }
+
+  function setupExtensions() {
+    let plugin = null;
+    if (extensionsProp instanceof ExtensionsPlugin) {
+      plugin = extensionsProp;
+    } else if (extensionsProp === true) {
+      plugin = new ExtensionsPlugin();
+    } else if (typeof extensionsProp === "object" && extensionsProp) {
+      plugin = new ExtensionsPlugin(extensionsProp);
+    }
+
+    extensionsPlugin = plugin;
+    if (plugin) {
+      plugin.attachController(controller);
+      void plugin.init();
+    }
   }
 
   $effect(() => {
@@ -148,6 +171,9 @@
     get InternalUrlsPlugin() {
       return InternalUrlsPlugin;
     },
+    get ExtensionsPlugin() {
+      return ExtensionsPlugin;
+    },
   };
 
   export const defaults = {
@@ -158,6 +184,9 @@
       return defaultAdblock;
     },
   };
+
+  // active browser-extension manager (null unless `extensions` prop is set)
+  export { extensionsPlugin as extensions };
 
   export function createPlugin({ name, dependencies = [], install }) {
     if (!ManagedPlugin) throw new Error("Chemical is not ready yet");
@@ -228,10 +257,36 @@
       }
     }
 
-    return controller.createFrame(iframe, {
+    // browser extensions (Sapphire): one sapphire plugin per frame
+    const extensions = extensionsPlugin;
+    let extensionsTabId = null;
+    if (
+      extensions &&
+      !rest.some(
+        (plugin) => plugin?.name === "sapphire" || plugin?.name === "chemical-extensions",
+      )
+    ) {
+      extensionsTabId = extensions.registerFrame(iframe, {});
+      rest.push(extensions.pluginFor(extensionsTabId, "tab"));
+    }
+
+    const created = controller.createFrame(iframe, {
       ...options,
       plugins: eventHandler ? [eventHandler, ...rest] : rest,
     });
+
+    if (extensions && extensionsTabId !== null) {
+      const baseDestroy = created.destroy?.bind(created);
+      created.destroy = () => {
+        try {
+          baseDestroy?.();
+        } finally {
+          extensions.unregisterFrame(iframe);
+        }
+      };
+    }
+
+    return created;
   }
 
   export function fetch(...args) {

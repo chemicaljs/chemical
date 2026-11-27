@@ -19,7 +19,8 @@
     "searchEngines.js",
     "AdblockPlugin.js",
     "sw.js",
-    "blacklist.txt"
+    "blacklist.txt",
+    "ExtensionsPlugin.js"
   ],
   "exports": {
     ".": "./index.js",
@@ -29,7 +30,8 @@
     "./tabs": "./tabs/index.js",
     "./searchEngines": "./searchEngines.js",
     "./AdblockPlugin": "./AdblockPlugin.js",
-    "./InternalUrlsPlugin": "./InternalUrlsPlugin.js"
+    "./InternalUrlsPlugin": "./InternalUrlsPlugin.js",
+    "./ExtensionsPlugin": "./ExtensionsPlugin.js"
   },
   "scripts": {
     "dev": "vite",
@@ -52,6 +54,7 @@
     "@mercuryworkshop/scramjet": "2.1.0",
     "@mercuryworkshop/scramjet-controller": "^0.1.0",
     "@mercuryworkshop/scramjet-utils": "^0.0.3",
+    "@x8r/sapphire": "workspace:*",
     "express": "^5.3.0",
     "mathjs": "^15.2.0"
   },

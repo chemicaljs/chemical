@@ -103,25 +103,31 @@
     }
   }
 
-  const hasInitialHistory =
-    Array.isArray(initialHistory) && initialHistory.length > 0;
+  // read once to seed navigation state; intentionally not reactive
+  const hasInitialHistory = untrack(
+    () => Array.isArray(initialHistory) && initialHistory.length > 0,
+  );
   let navHistory = $state(
-    hasInitialHistory ? [...initialHistory] : src ? [] : [""],
+    untrack(() =>
+      hasInitialHistory ? [...initialHistory] : src ? [] : [""],
+    ),
   );
   let navIndex = $state(
-    hasInitialHistory
-      ? Math.max(
-          0,
-          Math.min(
-            initialHistory.length - 1,
-            typeof initialHistoryIndex === "number"
-              ? initialHistoryIndex
-              : initialHistory.length - 1,
-          ),
-        )
-      : src
-        ? -1
-        : 0,
+    untrack(() =>
+      hasInitialHistory
+        ? Math.max(
+            0,
+            Math.min(
+              initialHistory.length - 1,
+              typeof initialHistoryIndex === "number"
+                ? initialHistoryIndex
+                : initialHistory.length - 1,
+            ),
+          )
+        : src
+          ? -1
+          : 0,
+    ),
   );
   let history = $state(loadHistory());
   let storageKey = $derived(getStorageKey());
