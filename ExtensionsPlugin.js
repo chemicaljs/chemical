@@ -1,4 +1,4 @@
-import { Sapphire } from "@x8r/sapphire";
+import { Sapphire } from "./src/index.ts";
 
 export {
   Sapphire,
@@ -15,7 +15,7 @@ export {
   displayExtensionUrl,
   normalizeExtensionUrl,
   BLOCKED_HEADER,
-} from "@x8r/sapphire";
+} from "./src/index.ts";
 
 export const EXTENSIONS_PLUGIN_NAME = "chemical-extensions";
 

@@ -30,6 +30,7 @@ export default defineConfig({
         __dirname,
         "InternalUrlsPlugin.js",
       ),
+      "chemicaljs/sapphire": path.resolve(__dirname, "src/index.ts"),
       chemicaljs: path.resolve(__dirname, "index.js"),
     },
   },

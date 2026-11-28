@@ -5,7 +5,7 @@ Easily create your own web proxy with no experience required. V3 uses Scramjet a
 ## Browser extensions
 
 Chemical ships first-class Chrome-extension support, built on [Sapphire](https://github.com/x8rr/sapphire)
-(`@x8r/sapphire`, a Scramjet plugin that emulates the `chrome.*` extension APIs inside proxied frames).
+(inlined in `src`, a Scramjet plugin that emulates the `chrome.*` extension APIs inside proxied frames).
 
 Enable it on `<Chemical>` and every frame created through `chemical.createFrame` (including `<Frame>`
 and `<TabFrame>`) automatically gets extension support:
@@ -53,8 +53,8 @@ extensions.unregisterFrame(iframeEl);
 ```
 
 `ExtensionsPlugin` re-exports Sapphire's pieces (`Sapphire`, `SapphirePlugin`, `SapphireContentScriptPlugin`,
-`matchPattern`, `extensionUrl`, …) for hosts that need the underlying APIs, and is also available as
-`chemical.plugins.ExtensionsPlugin`. When using it standalone, load your Scramjet controller's
+`matchPattern`, `extensionUrl`, …) for hosts that need the underlying APIs. They are also available directly
+as `chemicaljs/sapphire`. When using it standalone, load your Scramjet controller's
 `controller.api.js` before importing.
 
 ## Docs

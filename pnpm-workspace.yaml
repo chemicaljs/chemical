@@ -1,6 +1,3 @@
-packages:
-  - .
-  - sapphire
 linkWorkspacePackages: false
 allowBuilds:
   '@mercuryworkshop/scramjet': true
