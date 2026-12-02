@@ -39,6 +39,7 @@
   let currentTransport = transport;
   let currentWisp = wisp;
   let extensionsPlugin = $state(null);
+  let tabsAdapter = null;
 
   async function createTransport(kind = transport, wispUrl = wisp) {
     let instance;
@@ -109,9 +110,21 @@
 
     extensionsPlugin = plugin;
     if (plugin) {
+      plugin.attachTabs?.(tabsAdapter);
       plugin.attachController(controller);
       void plugin.init();
     }
+  }
+
+  export function attachTabs(adapter) {
+    tabsAdapter = adapter ?? null;
+    extensionsPlugin?.attachTabs?.(tabsAdapter);
+    return () => {
+      if (tabsAdapter === adapter) {
+        tabsAdapter = null;
+        extensionsPlugin?.attachTabs?.(null);
+      }
+    };
   }
 
   $effect(() => {
@@ -237,8 +250,9 @@
   }
 
   export function createFrame(iframe, options = {}) {
+    const { chemicalTabId, ...frameOptions } = options;
     const all = [
-      ...resolvePlugins(options.plugins),
+      ...resolvePlugins(frameOptions.plugins),
       ...resolvePlugins(defaultPlugins),
     ];
 
@@ -257,31 +271,27 @@
       }
     }
 
-    // browser extensions (Sapphire): one sapphire plugin per frame
-    const extensions = extensionsPlugin;
-    let extensionsTabId = null;
-    if (
-      extensions &&
-      !rest.some(
-        (plugin) => plugin?.name === "sapphire" || plugin?.name === "chemical-extensions",
-      )
-    ) {
-      extensionsTabId = extensions.registerFrame(iframe, {});
-      rest.push(extensions.pluginFor(extensionsTabId, "tab"));
-    }
+    // Browser extensions are one Chemical subsystem: the manager owns its tab
+    // registry and hands back a per-frame plugin plus its cleanup.
+    const extensionFrame =
+      extensionsPlugin &&
+      !rest.some((plugin) => plugin?.name === "chemical-extensions")
+        ? extensionsPlugin.createFramePlugin(iframe, chemicalTabId ?? null)
+        : null;
+    if (extensionFrame) rest.push(extensionFrame.plugin);
 
     const created = controller.createFrame(iframe, {
-      ...options,
+      ...frameOptions,
       plugins: eventHandler ? [eventHandler, ...rest] : rest,
     });
 
-    if (extensions && extensionsTabId !== null) {
+    if (extensionFrame) {
       const baseDestroy = created.destroy?.bind(created);
       created.destroy = () => {
         try {
           baseDestroy?.();
         } finally {
-          extensions.unregisterFrame(iframe);
+          extensionFrame.cleanup();
         }
       };
     }

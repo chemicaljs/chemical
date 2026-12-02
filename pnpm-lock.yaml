@@ -184,6 +184,9 @@ importers:
       '@mercuryworkshop/scramjet-utils':
         specifier: ^0.0.3
         version: 0.0.3(@mercuryworkshop/scramjet-controller@0.1.0(@mercuryworkshop/scramjet@2.1.0))(@mercuryworkshop/scramjet@2.1.0)
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       express:
         specifier: ^5.3.0
         version: 5.3.0
@@ -203,9 +206,6 @@ importers:
       '@sveltejs/vite-plugin-svelte':
         specifier: ^7.3.1
         version: 7.3.2(svelte@5.59.2)(vite@8.4.0(esbuild@0.28.2))
-      esbuild:
-        specifier: ^0.28.2
-        version: 0.28.2
       playwright-core:
         specifier: ^1.61.1
         version: 1.65.1

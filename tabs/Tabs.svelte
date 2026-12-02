@@ -1,5 +1,5 @@
 <script>
-  import { setContext, tick } from "svelte";
+  import { onMount, setContext, tick } from "svelte";
   import searchEngines from "../searchEngines.js";
 
   const MAX_HISTORY = 500;
@@ -161,6 +161,47 @@
   let addressBar = null;
   const frameRefs = $state({});
   const tabHistoryEntry = {};
+
+  function resolveExtensionTab(tabId) {
+    return chemical?.extensions?.chemicalIdFor?.(tabId) ?? tabId;
+  }
+
+  onMount(() => {
+    if (!chemical?.attachTabs) return;
+    return chemical.attachTabs({
+      createTab(url, options = {}) {
+        return newTab(String(url ?? ""), { active: options.active ?? true });
+      },
+      closeTab(tabId) {
+        close(resolveExtensionTab(tabId));
+      },
+      activateTab(tabId) {
+        select(resolveExtensionTab(tabId));
+      },
+      navigateTab(tabId, url) {
+        const target =
+          tabId === null || tabId === undefined
+            ? activeId
+            : resolveExtensionTab(tabId);
+        go(String(url), { id: target });
+      },
+      reloadTab(tabId) {
+        reload(resolveExtensionTab(tabId));
+      },
+      goBack(tabId) {
+        back(resolveExtensionTab(tabId));
+      },
+      goForward(tabId) {
+        forward(resolveExtensionTab(tabId));
+      },
+    });
+  });
+
+  $effect(() => {
+    if (activeId && chemical?.extensions?.setActiveTab) {
+      chemical.extensions.setActiveTab(activeId);
+    }
+  });
 
   $effect(() => {
     if (!storageKey || typeof localStorage === "undefined") return;

@@ -13,5 +13,5 @@
     "noUnusedParameters": true,
     "resolveJsonModule": true
   },
-  "include": ["src/router/SapphireRouter.ts", "src/router/swEntry.ts"]
+  "include": ["extensions/router/ExtensionsRouter.ts", "extensions/router/swEntry.ts"]
 }

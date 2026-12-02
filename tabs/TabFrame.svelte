@@ -16,6 +16,11 @@
 
   const ctx = getContext("chemical:tabs");
 
+  function syncExtensionTab(id, changes) {
+    const element = ctx.frameRefs[id];
+    if (element) ctx.chemical?.extensions?.updateFrame?.(element, changes);
+  }
+
   function openInTab(url) {
     if (linkhandler) return linkhandler(url);
     const id = ctx.newTab(url ? String(url) : "");
@@ -59,6 +64,7 @@
         ready={ctx.ready}
         src={item.initialUrl}
         trackHistory={false}
+        chemicalTabId={item.id}
         initialHistory={item.initialHistory}
         initialHistoryIndex={item.initialHistoryIndex}
         autoHttps
@@ -70,8 +76,14 @@
         {onpointerdown}
         {onkeydown}
         {onload}
-        onchange={(url, meta) => ctx.handleChange(item.id, url, meta)}
-        ontitle={(title) => ctx.syncTitle(item.id, title)}
+        onchange={(url, meta) => {
+          syncExtensionTab(item.id, { url });
+          ctx.handleChange(item.id, url, meta);
+        }}
+        ontitle={(title) => {
+          syncExtensionTab(item.id, { title });
+          ctx.syncTitle(item.id, title);
+        }}
         onfavicon={(icon) => ctx.syncFavicon(item.id, icon)}
         linkhandler={openInTab}
       />

@@ -22,6 +22,7 @@
     trackHistory = true,
     initialHistory = undefined,
     initialHistoryIndex = undefined,
+    chemicalTabId = undefined,
     plugins: userPlugins = [],
     onpointerdown = undefined,
     onkeydown = undefined,
@@ -866,7 +867,7 @@
         plugins.push(...[userPlugins].flat().filter(Boolean));
       }
 
-      return chemical.createFrame(frameRef, { plugins });
+      return chemical.createFrame(frameRef, { plugins, chemicalTabId });
     });
 
     frame = created;

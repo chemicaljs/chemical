@@ -57,7 +57,7 @@
     savePinned();
   }
 
-  // keep the extension list in sync (Sapphire notifies on install/enable/etc.)
+  // keep the extension list in sync (the manager notifies on install/enable/etc.)
   $effect(() => {
     if (!ready || !chemical?.extensions) return;
     const sync = () => {
@@ -629,6 +629,7 @@
 
   .toolbar .extension-action,
   .toolbar .extensions-toggle {
+    position: relative;
     width: 30px;
     height: 30px;
     padding: 5px;

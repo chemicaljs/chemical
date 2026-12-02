@@ -1,14 +1,7 @@
 /*
- *
- *       /| _________________
- * O|===|* >________________/
- *       \|
- *
- * sapphire
- * chrome extension compatibility for scramjet
- * scramjet plugin + updated support by x8rr
- * first version by carbon06 + decayed
- * owned by discord.gg/unblockers
+ * Chemical's browser-extension subsystem (extensions/).
+ * Originally based on Sapphire by x8rr, carbon06 and decayed;
+ * merged into Chemical as a first-class feature.
 **/
 {
   "compilerOptions": {
@@ -25,6 +18,6 @@
     "noUnusedParameters": true,
     "resolveJsonModule": true
   },
-  "include": ["src"],
-  "exclude": ["src/router/SapphireRouter.ts", "src/router/swEntry.ts"]
+  "include": ["extensions"],
+  "exclude": ["extensions/router/ExtensionsRouter.ts", "extensions/router/swEntry.ts"]
 }
