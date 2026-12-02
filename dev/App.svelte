@@ -1,6 +1,7 @@
 <script>
   import Chemical from "chemicaljs/Chemical";
   import { InternalUrlsPlugin } from "chemicaljs/InternalUrlsPlugin";
+  import { WebStorePlugin } from "chemicaljs/WebStorePlugin";
   import {
     AddressBar,
     Autocomplete,
@@ -26,13 +27,21 @@
     Tabs,
     TabTitle,
   } from "chemicaljs/tabs";
-  import { WebStorePlugin } from "chemicaljs/WebStorePlugin";
   import About from "./About.svelte";
+  import ExtensionsPage from "./ExtensionsPage.svelte";
+
+  const WEBSTORE_URL = "https://chromewebstore.google.com";
 
   const aboutIcon =
     "data:image/svg+xml," +
     encodeURIComponent(
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#8ab4f8"/><rect x="7.2" y="7" width="1.6" height="5" rx="0.8" fill="#1e1e1e"/><circle cx="8" cy="4.8" r="1" fill="#1e1e1e"/></svg>',
+    );
+
+  const extensionsIcon =
+    "data:image/svg+xml," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#8ab4f8" d="M6.5 2a1.5 1.5 0 0 1 1.5 1.5V4h2.5A1.5 1.5 0 0 1 12 5.5V8h.5a1.5 1.5 0 0 1 0 3H12v2.5a1.5 1.5 0 0 1-1.5 1.5H8v-.5a1.5 1.5 0 0 0-3 0v.5H3.5A1.5 1.5 0 0 1 2 13.5V11h.5a1.5 1.5 0 0 0 0-3H2V5.5A1.5 1.5 0 0 1 3.5 4H5v-.5A1.5 1.5 0 0 1 6.5 2Z"/></svg>',
     );
 
   const internalUrls = new InternalUrlsPlugin({
@@ -42,6 +51,11 @@
         favicon: aboutIcon,
         component: About,
       },
+      extensions: {
+        title: "Extensions",
+        favicon: extensionsIcon,
+        component: ExtensionsPage,
+      },
     },
   });
 
@@ -49,6 +63,17 @@
   let ready = $state(false);
   let tabs = $state();
   let orientation = $state("horizontal");
+  let extensionsOpen = $state(false);
+
+  async function openPage(url) {
+    extensionsOpen = false;
+    const created = await chemical?.extensions?.createTab?.(url, {
+      active: true,
+    });
+    if (created === null || created === undefined) {
+      tabs?.go(url);
+    }
+  }
 </script>
 
 <Chemical
@@ -102,7 +127,7 @@
         </div>
 
         <div class="extensions-wrap">
-          <Extensions>
+          <Extensions bind:open={extensionsOpen}>
             <ExtensionActions class="extension-action">
               <ExtensionIcon class="extension-action-icon">🧩</ExtensionIcon>
               <ExtensionBadge class="extension-badge" />
@@ -132,6 +157,18 @@
                       </span>
                     </span>
                   </button>
+                  {#if ext.optionsUrl}
+                    <button
+                      type="button"
+                      class="extension-icon-btn"
+                      disabled={!ext.enabled}
+                      title="Extension options"
+                      aria-label="Extension options"
+                      onclick={() => openPage(ext.optionsUrl)}
+                    >
+                      ⚙
+                    </button>
+                  {/if}
                   <ExtensionPin class="extension-icon-btn">📌</ExtensionPin>
                   <ExtensionToggle class="extension-switch" />
                   <ExtensionRemove class="extension-icon-btn">
@@ -141,9 +178,24 @@
               </ExtensionList>
 
               <div class="extensions-footer">
+                <button
+                  type="button"
+                  class="extensions-menu-link"
+                  onclick={() => openPage("internal://extensions")}
+                >
+                  <span>Manage extensions</span>
+                </button>
+                <button
+                  type="button"
+                  class="extensions-menu-link"
+                  onclick={() => openPage(WEBSTORE_URL)}
+                >
+                  <span>Chrome Web Store</span>
+                  <span class="link-arrow">↗</span>
+                </button>
                 <ExtensionInstall class="extension-install">
                   {#snippet children(installing)}
-                    {installing ? "Installing…" : "Install extension…"}
+                    {installing ? "Installing…" : "Install from file…"}
                   {/snippet}
                 </ExtensionInstall>
               </div>
@@ -434,7 +486,7 @@
   .extensions-wrap :global(.extension-item) {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     padding: 6px 10px 6px 14px;
   }
 
@@ -507,6 +559,12 @@
     color: #e8eaed;
   }
 
+  .extensions-wrap :global(.extension-icon-btn:disabled) {
+    opacity: 0.3;
+    cursor: default;
+    pointer-events: none;
+  }
+
   .extensions-wrap :global(.extension-switch) {
     position: relative;
     flex-shrink: 0;
@@ -541,14 +599,43 @@
   }
 
   .extensions-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
     margin-top: 6px;
     padding: 8px 10px 2px;
     border-top: 1px solid #3f4043;
   }
 
+  .extensions-menu-link {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #e8eaed;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .extensions-menu-link:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .link-arrow {
+    color: #9aa0a6;
+    font-size: 12px;
+  }
+
   .extensions-wrap :global(.extension-install) {
     width: 100%;
     height: 32px;
+    margin-top: 4px;
     border: 0;
     border-radius: 8px;
     background: rgba(255, 255, 255, 0.08);
