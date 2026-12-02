@@ -270,22 +270,26 @@ export class ChiiPlugin {
   name = "chemical-chii";
 
   constructor(options = {}) {
-    this.chobitsuUrl = options.chobitsuUrl ?? DEFAULT_CHOBITSU_URL;
-    this.isEnabled = options.isEnabled ?? (() => false);
-    this.onDocumentReady = options.onDocumentReady ?? null;
-  }
+    const chobitsuUrl = options.chobitsuUrl ?? DEFAULT_CHOBITSU_URL;
+    const isEnabled = options.isEnabled ?? (() => false);
+    const onDocumentReady = options.onDocumentReady ?? null;
 
-  install(frame, plugin) {
-    plugin.tap(frame.hooks.init.post, (context) => {
-      if (!context?.isTopLevel || !this.isEnabled()) return;
-      const win = context.window;
-      if (!win) return;
-      void injectChobitsu(win, this.chobitsuUrl)
-        .then(() => {
-          this.onDocumentReady?.(win);
-        })
-        .catch(() => {});
-    });
+    this.chobitsuUrl = chobitsuUrl;
+    this.isEnabled = isEnabled;
+    this.onDocumentReady = onDocumentReady;
+
+    this.install = (frame, plugin) => {
+      plugin.tap(frame.hooks.init.post, (context) => {
+        if (!context?.isTopLevel || !isEnabled()) return;
+        const win = context.window;
+        if (!win) return;
+        void injectChobitsu(win, chobitsuUrl)
+          .then(() => {
+            onDocumentReady?.(win);
+          })
+          .catch(() => {});
+      });
+    };
   }
 }
 

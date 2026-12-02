@@ -213,7 +213,10 @@ export async function onFetchRequest(
   if (isChromeWebStore(url)) props.init.headers = spoofChromeHeaders(props.init.headers ?? []);
 
   const tabId = info.kind === "tab" ? (info.tabId ?? -1) : -1;
-  const tabUrl = tabId >= 0 ? s.registry.tabs.get(tabId)?.url : undefined;
+  const tabUrl =
+    tabId >= 0
+      ? (s.registry.tabs?.get?.(tabId)?.url ?? s.registry.tab?.(tabId)?.url)
+      : undefined;
   if (
     isChromeWebStore(url) ||
     (initiator && isChromeWebStore(initiator)) ||
