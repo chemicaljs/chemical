@@ -18,6 +18,7 @@
     linkhandler = undefined,
     catchlinks = undefined,
     adblock = undefined,
+    extensions = undefined,
     persist = false,
     trackHistory = true,
     initialHistory = undefined,
@@ -39,6 +40,19 @@
     } catch {
       return false;
     }
+  }
+
+  function getExtensionManager() {
+    if (extensions === false) return null;
+    if (extensions?.createFramePlugin) return extensions;
+    return chemical?.extensions ?? null;
+  }
+
+  function syncExtensionMeta(changes) {
+    const manager = getExtensionManager();
+    if (!manager) return;
+    if (frameRef) manager.updateFrame?.(frameRef, changes);
+    else if (chemicalTabId) manager.updateFrame?.(chemicalTabId, changes);
   }
 
   function getInternalPlugins() {
@@ -104,14 +118,11 @@
     }
   }
 
-  // read once to seed navigation state; intentionally not reactive
   const hasInitialHistory = untrack(
     () => Array.isArray(initialHistory) && initialHistory.length > 0,
   );
   let navHistory = $state(
-    untrack(() =>
-      hasInitialHistory ? [...initialHistory] : src ? [] : [""],
-    ),
+    untrack(() => (hasInitialHistory ? [...initialHistory] : src ? [] : [""])),
   );
   let navIndex = $state(
     untrack(() =>
@@ -142,7 +153,7 @@
   let resetKey = $state(0);
   let loadedSrc;
   let pendingGo = null;
-  let pendingHistoryNav = hasInitialHistory && Boolean(src);
+  let pendingHistoryNav = untrack(() => hasInitialHistory && Boolean(src));
   let historyNavSeen = false;
   let historyNavSettled = false;
   let currentUrl = "";
@@ -185,7 +196,9 @@
     const internal = matchInternalUrl(raw);
     if (internal) return internal.url;
 
-    if (/^https?:\/\//i.test(raw)) return raw;
+    if (/^(?:https?|chrome-extension|moz-extension):\/\//i.test(raw)) {
+      return raw;
+    }
 
     const { autoHttps: https = false, searchEngine: engine } = options;
     if (https && raw.includes(".") && !raw.includes(" ")) {
@@ -275,6 +288,7 @@
     const raw = String(url ?? "").trim();
     if (!raw || raw === "about:blank" || /^javascript:/i.test(raw)) return "";
     if (matchInternalUrl(raw)) return "";
+    if (/^(?:chrome-extension|moz-extension):\/\//i.test(raw)) return raw;
 
     if (
       raw.startsWith(location.origin) ||
@@ -423,6 +437,7 @@
     if (currentTitle !== title) {
       currentTitle = title;
       ontitle?.(title);
+      syncExtensionMeta({ title });
     }
     patchVisit({ title });
   }
@@ -432,6 +447,7 @@
     if (currentFavicon !== next) {
       currentFavicon = next;
       onfavicon?.(next);
+      syncExtensionMeta({ favIconUrl: next });
     }
     if (next) patchVisit({ favicon: next });
   }
@@ -477,6 +493,7 @@
     if (currentUrl === targetUrl) {
       currentFavicon = icon;
       onfavicon?.(icon);
+      syncExtensionMeta({ favIconUrl: icon });
       if (icon) patchVisit({ favicon: icon });
     }
   }
@@ -564,6 +581,11 @@
       ontitle?.("");
     }
 
+    syncExtensionMeta({
+      url,
+      status: internal || !url ? "complete" : "loading",
+    });
+
     if (!fromHistory && recordHistory) {
       recordVisit(url, originChanged ? "" : currentFavicon);
     }
@@ -628,7 +650,8 @@
 
     const matched = matchInternalUrl(raw);
     if (matched) return matched.url;
-    if (/^https?:\/\//i.test(raw)) return raw;
+    if (/^(?:https?|chrome-extension|moz-extension):\/\//i.test(raw))
+      return raw;
 
     if (raw.startsWith("/")) {
       return `${match.scheme}://${raw.replace(/^\/+/, "")}`;
@@ -749,6 +772,7 @@
 
   const handlePointerDown = (e) => {
     clearPendingHistory();
+    getExtensionManager()?.closeAllPopups?.();
     onpointerdown?.(e);
   };
   const handleKeydown = (e) => {
@@ -867,7 +891,17 @@
         plugins.push(...[userPlugins].flat().filter(Boolean));
       }
 
-      return chemical.createFrame(frameRef, { plugins, chemicalTabId });
+      return chemical.createFrame(frameRef, {
+        plugins,
+        chemicalTabId,
+        extensions,
+        frameActions: {
+          go: (url) => go(url, { autoHttps, searchEngine }),
+          reload,
+          back,
+          forward,
+        },
+      });
     });
 
     frame = created;
@@ -1010,9 +1044,12 @@
     return currentFavicon;
   }
 
+  export function getFrameElement() {
+    return activeInternal ? (internalEl ?? internalFrameRef) : frameRef;
+  }
+
   export function fullscreen() {
-    const target = activeInternal ? (internalEl ?? internalFrameRef) : frameRef;
-    return target?.requestFullscreen?.();
+    return getFrameElement()?.requestFullscreen?.();
   }
 </script>
 
@@ -1068,6 +1105,7 @@
         bindFrameEvents();
         observeHead(e.currentTarget);
         syncMeta(e.currentTarget);
+        syncExtensionMeta({ status: "complete" });
         if (pendingHistoryNav) {
           if (historyNavSeen) clearPendingHistory();
           else historyNavSettled = true;

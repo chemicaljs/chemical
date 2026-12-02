@@ -5,6 +5,7 @@
   let {
     cache = false,
     adblock = undefined,
+    extensions = undefined,
     plugins = [],
     linkhandler = undefined,
     catchlinks = undefined,
@@ -15,11 +16,6 @@
   } = $props();
 
   const ctx = getContext("chemical:tabs");
-
-  function syncExtensionTab(id, changes) {
-    const element = ctx.frameRefs[id];
-    if (element) ctx.chemical?.extensions?.updateFrame?.(element, changes);
-  }
 
   function openInTab(url) {
     if (linkhandler) return linkhandler(url);
@@ -71,19 +67,14 @@
         searchEngine={ctx.searchEngine}
         {cache}
         {adblock}
+        {extensions}
         {plugins}
         {catchlinks}
         {onpointerdown}
         {onkeydown}
         {onload}
-        onchange={(url, meta) => {
-          syncExtensionTab(item.id, { url });
-          ctx.handleChange(item.id, url, meta);
-        }}
-        ontitle={(title) => {
-          syncExtensionTab(item.id, { title });
-          ctx.syncTitle(item.id, title);
-        }}
+        onchange={(url, meta) => ctx.handleChange(item.id, url, meta)}
+        ontitle={(title) => ctx.syncTitle(item.id, title)}
         onfavicon={(icon) => ctx.syncFavicon(item.id, icon)}
         linkhandler={openInTab}
       />

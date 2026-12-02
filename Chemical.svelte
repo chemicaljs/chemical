@@ -61,7 +61,9 @@
         import("@mercuryworkshop/scramjet-controller"),
         import("@mercuryworkshop/scramjet-utils"),
         import("./AdblockPlugin.js"),
-        import("./ExtensionsPlugin.js"),
+        extensionsProp
+          ? import("./ExtensionsPlugin.js")
+          : Promise.resolve(null),
       ]);
 
     ({ defaultConfig } = scramjetMod);
@@ -74,7 +76,7 @@
       LinkHandlerPlugin,
     } = utilsMod);
     ({ AdblockPlugin } = adblockMod);
-    ({ ExtensionsPlugin } = extensionsMod);
+    if (extensionsMod) ({ ExtensionsPlugin } = extensionsMod);
 
     ManagedPlugin =
       controllerMod.ManagedPlugin ??
@@ -93,18 +95,22 @@
     });
 
     await controller.wait();
-    setupExtensions();
+    await setupExtensions();
     ready = true;
     onready?.();
   }
 
-  function setupExtensions() {
+  async function setupExtensions() {
     let plugin = null;
-    if (extensionsProp instanceof ExtensionsPlugin) {
+    if (extensionsProp?.createFramePlugin) {
       plugin = extensionsProp;
-    } else if (extensionsProp === true) {
+    } else if (extensionsProp === true && ExtensionsPlugin) {
       plugin = new ExtensionsPlugin();
-    } else if (typeof extensionsProp === "object" && extensionsProp) {
+    } else if (
+      typeof extensionsProp === "object" &&
+      extensionsProp &&
+      ExtensionsPlugin
+    ) {
       plugin = new ExtensionsPlugin(extensionsProp);
     }
 
@@ -112,7 +118,11 @@
     if (plugin) {
       plugin.attachTabs?.(tabsAdapter);
       plugin.attachController(controller);
-      void plugin.init();
+      try {
+        await plugin.init();
+      } catch (err) {
+        console.error("Extension initialization error", err);
+      }
     }
   }
 
@@ -196,9 +206,11 @@
     get adblock() {
       return defaultAdblock;
     },
+    get extensions() {
+      return extensionsPlugin;
+    },
   };
 
-  // active browser-extension manager (null unless `extensions` prop is set)
   export { extensionsPlugin as extensions };
 
   export function createPlugin({ name, dependencies = [], install }) {
@@ -250,7 +262,13 @@
   }
 
   export function createFrame(iframe, options = {}) {
-    const { chemicalTabId, ...frameOptions } = options;
+    const {
+      chemicalTabId,
+      extensions: frameExtensions = undefined,
+      frameActions = null,
+      ...frameOptions
+    } = options;
+
     const all = [
       ...resolvePlugins(frameOptions.plugins),
       ...resolvePlugins(defaultPlugins),
@@ -271,12 +289,26 @@
       }
     }
 
-    // Browser extensions are one Chemical subsystem: the manager owns its tab
-    // registry and hands back a per-frame plugin plus its cleanup.
+    const activeExtManager =
+      frameExtensions === false
+        ? null
+        : frameExtensions?.createFramePlugin
+          ? frameExtensions
+          : extensionsPlugin;
+
+    if (activeExtManager && activeExtManager !== extensionsPlugin) {
+      activeExtManager.attachController(controller);
+      void activeExtManager.init();
+    }
+
     const extensionFrame =
-      extensionsPlugin &&
+      activeExtManager &&
       !rest.some((plugin) => plugin?.name === "chemical-extensions")
-        ? extensionsPlugin.createFramePlugin(iframe, chemicalTabId ?? null)
+        ? activeExtManager.createFramePlugin(
+            iframe,
+            chemicalTabId ?? null,
+            frameActions,
+          )
         : null;
     if (extensionFrame) rest.push(extensionFrame.plugin);
 

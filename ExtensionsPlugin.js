@@ -1,25 +1,25 @@
 import {
-  ExtensionsEngine,
   EXTENSIONS_PLUGIN_NAME,
+  ExtensionsEngine,
 } from "./extensions/index.ts";
 
 export {
+  BLOCKED_HEADER,
+  chromeUserAgent,
+  displayExtensionUrl,
+  extensionOrigin,
+  EXTENSIONS_PLUGIN_NAME,
   ExtensionsEngine,
   ExtensionsFramePlugin,
-  EXTENSIONS_PLUGIN_NAME,
-  matchPattern,
-  urlMatchesPatterns,
-  findMatchingCommand,
-  triggerCommand,
-  shortcutMatches,
-  extensionOrigin,
   extensionUrl,
-  parseExtensionUrl,
-  displayExtensionUrl,
-  normalizeExtensionUrl,
-  BLOCKED_HEADER,
+  findMatchingCommand,
   isChromeWebStore,
-  chromeUserAgent,
+  matchPattern,
+  normalizeExtensionUrl,
+  parseExtensionUrl,
+  shortcutMatches,
+  triggerCommand,
+  urlMatchesPatterns,
 } from "./extensions/index.ts";
 
 function titleOf(element) {
@@ -30,11 +30,6 @@ function titleOf(element) {
   }
 }
 
-/**
- * Chemical's browser-extension manager. This is the engine itself: the tab
- * registry, host bindings and action-popup UI live on the same object as the
- * `chrome.*` API emulation, so there is no adapter layer to keep in sync.
- */
 export class ExtensionsPlugin extends ExtensionsEngine {
   name = EXTENSIONS_PLUGIN_NAME;
 
@@ -42,13 +37,12 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     const {
       host = {},
       controller = null,
-      // callbacks for hosts that want extensions to drive their tab UI
-      onNavigate = null, // (tabId, url) => void
-      onCreateTab = null, // (url, { active, openerTabId }) => number | null
-      onCloseTab = null, // (tabId) => void
-      onReloadTab = null, // (tabId) => void
-      onActivateTab = null, // (tabId) => void
-      popupRoot = null, // element popup overlays mount into (defaults to document.body)
+      onNavigate = null,
+      onCreateTab = null,
+      onCloseTab = null,
+      onReloadTab = null,
+      onActivateTab = null,
+      popupRoot = null,
       ...engineOptions
     } = options;
 
@@ -69,7 +63,6 @@ export class ExtensionsPlugin extends ExtensionsEngine {
         activateTab: (id) => self.activateTab(id),
         goBack: (id) => self.goBack(id),
         goForward: (id) => self.goForward(id),
-        // extension action popups ("the popup thingy")
         openPopup: (extId, tabId) => {
           void self.openPopup(extId, tabId ?? null);
           return true;
@@ -88,23 +81,18 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     this.onReloadTab = onReloadTab;
     this.onActivateTab = onActivateTab;
 
-    /** @type {Map<number, {id:number, element:HTMLIFrameElement, kind:string, url:string, title:string, active:boolean, windowId:number, pinned?:boolean, chemicalTabId?:string|null}>} */
     this.tabs = new Map();
     this.nextTabId = 1;
-    /** @type {WeakMap<HTMLIFrameElement, number>} */
     this.tabForElement = new WeakMap();
     this.activeTabId = null;
-    /** chemical tab id (string) -> extension tab id (number) */
     this.chemicalTabIds = new Map();
     this.tabsAdapter = null;
 
-    /** @type {Map<string, HTMLElement>} extId -> popup overlay element */
     this.popups = new Map();
-    /** element to append popup overlays to (defaults to document.body) */
+    this.popupListeners = new Set();
     this.popupRoot = popupRoot;
+    this.popupMount = null;
   }
-
-  // ---- engine defaults that know about Chemical's active tab ----------------
 
   attachController(controller) {
     super.attachController(controller);
@@ -131,11 +119,13 @@ export class ExtensionsPlugin extends ExtensionsEngine {
 
   async uninstallExtension(extId) {
     await this.init();
+    this.closePopup(extId);
     return super.uninstallExtension(extId);
   }
 
   async setExtensionEnabled(extId, enabled) {
     await this.init();
+    if (!enabled) this.closePopup(extId);
     return super.setExtensionEnabled(extId, enabled);
   }
 
@@ -144,53 +134,92 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     return super.reloadExtension(extId);
   }
 
-  // ---- extension action popups ---------------------------------------------
+  setPopupMount(mountFn) {
+    this.popupMount = typeof mountFn === "function" ? mountFn : null;
+    return () => {
+      if (this.popupMount === mountFn) this.popupMount = null;
+    };
+  }
 
-  /**
-   * Open an extension's action popup. By default renders a Chrome-style bubble
-   * anchored under the toolbar button (or top-right if there is no anchor).
-   * Pass `{ mount }` to control where it goes (an iframe element, or a callback
-   * receiving the iframe to mount it yourself).
-   * Returns false if the extension has no popup.
-   */
+  getOpenPopupId() {
+    return this.popups.keys().next().value ?? null;
+  }
+
+  isPopupOpen(extId) {
+    return this.popups.has(extId);
+  }
+
+  onPopupChange(listener) {
+    this.popupListeners.add(listener);
+    return () => this.popupListeners.delete(listener);
+  }
+
+  notifyPopupChange() {
+    const openId = this.getOpenPopupId();
+    for (const listener of this.popupListeners) {
+      try {
+        listener(openId);
+      } catch {}
+    }
+  }
+
   async openPopup(extId, tabId = this.activeTabId, options = {}) {
+    if (typeof document === "undefined") return false;
     await this.init();
     const tid = tabId ?? null;
     const page = this.getExtensionPopupPage(extId, tid);
     if (!page) return false;
 
-    // caller-provided target?
-    if (typeof options.mount === "function") {
+    await this.waitForController();
+    for (const id of [...this.popups.keys()]) {
+      if (id !== extId) this.closePopup(id);
+    }
+    this.closePopup(extId);
+
+    const customMount =
+      typeof options.mount === "function" ? options.mount : this.popupMount;
+
+    if (customMount) {
       const iframe = document.createElement("iframe");
       iframe.style.cssText = "width:100%;height:100%;border:0;display:block;";
+      const cleanup = customMount(iframe, extId, options) ?? null;
       const ok = await this.mountExtensionPopup(iframe, extId, tid);
-      if (!ok) return false;
-      const cleanup = options.mount(iframe, extId) ?? null;
+      if (!ok) {
+        try {
+          cleanup?.();
+        } catch {}
+        iframe.remove();
+        return false;
+      }
       this.popups.set(extId, { element: iframe, cleanup });
+      this.notifyPopupChange();
       return true;
     }
 
-    await this.waitForController();
-    // Chrome only shows one extension popup at a time
-    for (const id of [...this.popups.keys()]) if (id !== extId) this.closePopup(id);
-    this.closePopup(extId);
-
     const width = Number.parseInt(String(options.width ?? "400"), 10) || 400;
     const height = Number.parseInt(String(options.height ?? "520"), 10) || 520;
-    const anchor = options.anchor?.getBoundingClientRect ? options.anchor : null;
+    const anchor = options.anchor?.getBoundingClientRect
+      ? options.anchor
+      : null;
     const rect = anchor?.getBoundingClientRect?.();
-    const gap = 6;
+    const gap = 8;
     const maxHeight = rect
       ? Math.max(180, window.innerHeight - rect.bottom - 16)
       : Math.min(height, window.innerHeight - 24);
     const left = rect
       ? Math.round(
-          Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
+          Math.max(
+            8,
+            Math.min(rect.right - width, window.innerWidth - width - 8),
+          ),
         )
       : null;
     const top = rect
       ? Math.round(
-          Math.min(rect.bottom + gap, window.innerHeight - Math.min(height, maxHeight) - 8),
+          Math.min(
+            rect.bottom + gap,
+            window.innerHeight - Math.min(height, maxHeight) - 8,
+          ),
         )
       : null;
 
@@ -216,10 +245,9 @@ export class ExtensionsPlugin extends ExtensionsEngine {
       overflow: "visible",
       display: "flex",
       flexDirection: "column",
-      fontFamily: "Arial, system-ui, sans-serif",
+      fontFamily: "system-ui, -apple-system, sans-serif",
     });
 
-    // little pointer aimed at the toolbar icon, like Chrome's bubble
     if (rect) {
       const arrow = document.createElement("div");
       const center = rect.left + rect.width / 2 - left;
@@ -248,12 +276,12 @@ export class ExtensionsPlugin extends ExtensionsEngine {
       background: "#fff",
     });
     const iframe = document.createElement("iframe");
-    iframe.style.cssText = "width:100%;height:100%;border:0;display:block;background:#fff";
+    iframe.style.cssText =
+      "width:100%;height:100%;border:0;display:block;background:#fff";
     body.appendChild(iframe);
     root.appendChild(body);
     (this.popupRoot ?? document.body).appendChild(root);
 
-    // Chrome closes popups on outside click / Escape (even when focus is elsewhere)
     const onPointerDown = (e) => {
       if (root.contains(e.target) || anchor?.contains?.(e.target)) return;
       this.closePopup(extId);
@@ -261,11 +289,22 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     const onKey = (e) => {
       if (e.key === "Escape") this.closePopup(extId);
     };
+    const onBlur = () => {
+      setTimeout(() => {
+        if (!this.popups.has(extId)) return;
+        const active = document.activeElement;
+        if (active && root.contains(active)) return;
+        if (active?.tagName === "IFRAME") this.closePopup(extId);
+      }, 0);
+    };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", onBlur);
+
     const cleanup = () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", onBlur);
     };
 
     const ok = await this.mountExtensionPopup(iframe, extId, tid);
@@ -276,41 +315,45 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     }
 
     this.popups.set(extId, { element: root, cleanup });
+    this.notifyPopupChange();
     return true;
   }
 
-  /** Close an open extension popup. */
   closePopup(extId) {
     const entry = this.popups.get(extId);
+    if (!entry) return;
     this.popups.delete(extId);
-    // unmount the scramjet frame first (without re-triggering host.closePopup)
-    const iframe = entry?.element?.querySelector?.("iframe") ?? null;
+    const iframe =
+      entry.element?.tagName === "IFRAME"
+        ? entry.element
+        : (entry.element?.querySelector?.("iframe") ?? null);
     try {
-      this.unmountExtensionPopup(iframe ?? entry?.element);
+      this.unmountExtensionPopup(iframe ?? entry.element);
     } catch {}
     try {
-      entry?.cleanup?.();
+      entry.cleanup?.();
     } catch {}
     try {
-      entry?.element?.remove?.();
+      entry.element?.remove?.();
     } catch {}
+    this.notifyPopupChange();
+  }
+
+  closeAllPopups() {
+    for (const id of [...this.popups.keys()]) {
+      this.closePopup(id);
+    }
   }
 
   attachTabs(adapter) {
     this.tabsAdapter = adapter ?? null;
-    if (this.tabsAdapter?.activeId) this.setActiveTab(this.tabsAdapter.activeId);
+    if (this.tabsAdapter?.activeId)
+      this.setActiveTab(this.tabsAdapter.activeId);
     return this;
   }
 
-  // ---- Chemical tab tracking ------------------------------------------------
-
-  /**
-   * Register a proxied iframe and return the per-frame plugin plus its cleanup.
-   * `Chemical.createFrame` is the only caller; everything else on this object
-   * uses the same registry.
-   */
-  createFramePlugin(element, chemicalTabId = null) {
-    const tabId = this.registerFrame(element, { chemicalTabId });
+  createFramePlugin(element, chemicalTabId = null, actions = null) {
+    const tabId = this.registerFrame(element, { chemicalTabId, actions });
     if (tabId === null) return null;
     return {
       plugin: this.createPlugin(tabId, { kind: "tab" }),
@@ -318,34 +361,45 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     };
   }
 
-  /** Register a proxied iframe as an extension-visible tab. Returns its numeric tab id. */
   registerFrame(element, info = {}) {
     if (!element) return null;
 
     const chemicalTabId =
-      info.chemicalTabId !== undefined ? info.chemicalTabId : info.tabId ?? null;
+      info.chemicalTabId !== undefined
+        ? info.chemicalTabId
+        : (info.tabId ?? null);
 
-    // reuse an id across re-registrations of the same element / chemical tab
     let id = this.tabForElement.get(element);
-    if (id === undefined && typeof chemicalTabId === "string" && chemicalTabId) {
+    if (
+      id === undefined &&
+      typeof chemicalTabId === "string" &&
+      chemicalTabId
+    ) {
       id = this.chemicalTabIds.get(chemicalTabId);
     }
     if (id === undefined) id = this.nextTabId++;
 
+    const existed = this.tabs.has(id);
     const previous = this.tabs.get(id) ?? {};
     const tab = {
       windowId: 1,
       kind: "tab",
       url: "",
       title: "",
+      favIconUrl: "",
       active: false,
+      pinned: false,
+      actions: null,
       ...previous,
       ...info,
       id,
       element,
       kind: info.kind ?? previous.kind ?? "tab",
+      actions: info.actions ?? previous.actions ?? null,
       chemicalTabId:
-        typeof chemicalTabId === "string" ? chemicalTabId : previous.chemicalTabId ?? null,
+        typeof chemicalTabId === "string"
+          ? chemicalTabId
+          : (previous.chemicalTabId ?? null),
     };
     delete tab.tabId;
 
@@ -355,16 +409,14 @@ export class ExtensionsPlugin extends ExtensionsEngine {
       this.chemicalTabIds.set(tab.chemicalTabId, id);
     }
 
-    this.notifyTabCreated(id);
-    if (this.activeTabId === null) this.setActiveTab(id);
+    if (!existed) this.notifyTabCreated(id);
+    if (this.activeTabId === null || tab.active) this.setActiveTab(id);
     return id;
   }
 
-  /** Mark a registered tab active. Accepts the numeric id or Chemical's string tab id. */
   setActiveTab(tabId) {
     const id = this.resolveTabId(tabId);
-    if (id === null) return;
-    if (this.activeTabId === id) return;
+    if (id === null || this.activeTabId === id) return;
     if (this.activeTabId !== null) {
       const prev = this.tabs.get(this.activeTabId);
       if (prev) prev.active = false;
@@ -380,7 +432,9 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     if (typeof elementOrTabId === "number") id = elementOrTabId;
     else if (elementOrTabId && typeof elementOrTabId === "object") {
       id = this.tabForElement.get(elementOrTabId) ?? null;
-    } else id = this.resolveTabId(elementOrTabId);
+    } else {
+      id = this.resolveTabId(elementOrTabId);
+    }
 
     if (id === null) return;
     const tab = this.tabs.get(id);
@@ -393,9 +447,14 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     }
   }
 
-  updateFrame(element, changes = {}) {
-    const id = this.tabForElement.get(element);
-    if (id === undefined) return;
+  updateFrame(elementOrTabId, changes = {}) {
+    let id = null;
+    if (elementOrTabId && typeof elementOrTabId === "object") {
+      id = this.tabForElement.get(elementOrTabId) ?? null;
+    } else {
+      id = this.resolveTabId(elementOrTabId);
+    }
+    if (id === null) return;
     const tab = this.tabs.get(id);
     if (!tab) return;
     Object.assign(tab, changes);
@@ -418,8 +477,6 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     return this.tabs.get(id)?.chemicalTabId ?? tabId;
   }
 
-  // ---- host bindings used by the chrome.* API emulation ---------------------
-
   tabIdForWindow(win) {
     if (!win) return null;
     for (const tab of this.tabs.values()) {
@@ -429,7 +486,6 @@ export class ExtensionsPlugin extends ExtensionsEngine {
         }
       } catch {}
     }
-    // engine-created frames (background / popup / offscreen) are not Chemical tabs
     return null;
   }
 
@@ -447,8 +503,9 @@ export class ExtensionsPlugin extends ExtensionsEngine {
       windowId: tab.windowId ?? 1,
       url,
       title: tab.title || titleOf(tab.element) || url,
+      favIconUrl: tab.favIconUrl || "",
       active: tab.active ?? this.activeTabId === tab.id,
-      pinned: tab.pinned ?? false,
+      pinned: Boolean(tab.pinned),
       status: tab.status ?? "complete",
     };
   }
@@ -456,7 +513,6 @@ export class ExtensionsPlugin extends ExtensionsEngine {
   allTabs() {
     const out = [];
     for (const id of this.tabs.keys()) {
-      // only extension-visible tabs; engine background frames aren't registered here
       const info = this.tabInfo(id);
       if (info) out.push(info);
     }
@@ -479,7 +535,10 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     if (this.onNavigate) return this.onNavigate(tabId, url);
     if (tabId === null) return this.createTab(url, { active: true });
     const tab = this.tabs.get(tabId);
-    // scramjet stores its Frame handle on the element under Symbol.for("controller frame handle")
+    if (tab?.actions?.go) {
+      tab.actions.go(url);
+      return;
+    }
     const frame = tab?.element?.[Symbol.for("controller frame handle")];
     try {
       const frames = this.controller?.frames ?? [];
@@ -487,14 +546,41 @@ export class ExtensionsPlugin extends ExtensionsEngine {
       if (match?.go) return match.go(url);
     } catch {}
     try {
-      if (tab?.element?.contentWindow) tab.element.contentWindow.location.href = url;
+      if (tab?.element?.contentWindow) {
+        tab.element.contentWindow.location.href = url;
+      }
     } catch {}
   }
 
   async createTab(url, options = {}) {
     if (this.tabsAdapter?.createTab) {
-      const id = await this.tabsAdapter.createTab(url, options);
-      return typeof id === "number" ? id : null;
+      const result = await this.tabsAdapter.createTab(url, options);
+      if (typeof result === "number") return result;
+      if (typeof result === "string" && result) {
+        let id = this.chemicalTabIds.get(result);
+        if (id === undefined) {
+          id = this.nextTabId++;
+          this.chemicalTabIds.set(result, id);
+          this.tabs.set(id, {
+            id,
+            windowId: 1,
+            kind: "tab",
+            element: null,
+            url: String(url ?? ""),
+            title: "",
+            favIconUrl: "",
+            active: Boolean(options.active ?? true),
+            pinned: Boolean(options.pinned ?? false),
+            status: url ? "loading" : "complete",
+            actions: null,
+            chemicalTabId: result,
+          });
+          this.notifyTabCreated(id);
+          if (options.active ?? true) this.setActiveTab(id);
+        }
+        return id;
+      }
+      return null;
     }
     if (this.onCreateTab) {
       const id = await this.onCreateTab(url, options);
@@ -504,33 +590,58 @@ export class ExtensionsPlugin extends ExtensionsEngine {
   }
 
   closeTab(tabId) {
-    if (this.tabsAdapter?.closeTab) return this.tabsAdapter.closeTab(this.chemicalIdFor(tabId));
+    if (this.tabsAdapter?.closeTab) {
+      return this.tabsAdapter.closeTab(this.chemicalIdFor(tabId));
+    }
     if (this.onCloseTab) return this.onCloseTab(tabId);
   }
 
   reloadTab(tabId) {
-    if (this.tabsAdapter?.reloadTab) return this.tabsAdapter.reloadTab(this.chemicalIdFor(tabId));
+    if (this.tabsAdapter?.reloadTab) {
+      return this.tabsAdapter.reloadTab(this.chemicalIdFor(tabId));
+    }
     if (this.onReloadTab) return this.onReloadTab(tabId);
+    const tab = this.tabs.get(tabId);
+    if (tab?.actions?.reload) {
+      tab.actions.reload();
+      return;
+    }
     try {
       this.tabWindow(tabId)?.location?.reload?.();
     } catch {}
   }
 
   activateTab(tabId) {
-    if (this.tabsAdapter?.activateTab) return this.tabsAdapter.activateTab(this.chemicalIdFor(tabId));
+    if (this.tabsAdapter?.activateTab) {
+      return this.tabsAdapter.activateTab(this.chemicalIdFor(tabId));
+    }
     if (this.onActivateTab) return this.onActivateTab(tabId);
     this.setActiveTab(tabId);
   }
 
   goBack(tabId) {
-    if (this.tabsAdapter?.goBack) return this.tabsAdapter.goBack(this.chemicalIdFor(tabId));
+    if (this.tabsAdapter?.goBack) {
+      return this.tabsAdapter.goBack(this.chemicalIdFor(tabId));
+    }
+    const tab = this.tabs.get(tabId);
+    if (tab?.actions?.back) {
+      tab.actions.back();
+      return;
+    }
     try {
       this.tabWindow(tabId)?.history?.back?.();
     } catch {}
   }
 
   goForward(tabId) {
-    if (this.tabsAdapter?.goForward) return this.tabsAdapter.goForward(this.chemicalIdFor(tabId));
+    if (this.tabsAdapter?.goForward) {
+      return this.tabsAdapter.goForward(this.chemicalIdFor(tabId));
+    }
+    const tab = this.tabs.get(tabId);
+    if (tab?.actions?.forward) {
+      tab.actions.forward();
+      return;
+    }
     try {
       this.tabWindow(tabId)?.history?.forward?.();
     } catch {}

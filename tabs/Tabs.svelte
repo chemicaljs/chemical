@@ -1,5 +1,5 @@
 <script>
-  import { onMount, setContext, tick } from "svelte";
+  import { setContext, tick } from "svelte";
   import searchEngines from "../searchEngines.js";
 
   const MAX_HISTORY = 500;
@@ -166,11 +166,18 @@
     return chemical?.extensions?.chemicalIdFor?.(tabId) ?? tabId;
   }
 
-  onMount(() => {
-    if (!chemical?.attachTabs) return;
-    return chemical.attachTabs({
+  $effect(() => {
+    const chem = chemical;
+    if (!chem?.attachTabs) return;
+    return chem.attachTabs({
+      get activeId() {
+        return activeId;
+      },
       createTab(url, options = {}) {
-        return newTab(String(url ?? ""), { active: options.active ?? true });
+        return newTab(String(url ?? ""), {
+          active: options.active ?? true,
+          pinned: options.pinned ?? false,
+        });
       },
       closeTab(tabId) {
         close(resolveExtensionTab(tabId));
@@ -361,6 +368,7 @@
     const rest = list.filter((t) => t.id !== id);
     const to = rest.filter((t) => t.pinned).length;
     list = [...rest.slice(0, to), tab, ...rest.slice(to)];
+    chemical?.extensions?.updateFrame?.(id, { pinned });
     onpin?.({ id, pinned });
   }
 
@@ -610,6 +618,7 @@
     forward,
     reset,
     getTabs,
+    getActiveTab,
     getHistory,
     removeHistory,
     clearHistory,
