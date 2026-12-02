@@ -1,6 +1,13 @@
 <script>
   import { getContext, untrack } from "svelte";
   import blacklistText from "./blacklist.txt?raw";
+  import {
+    ChiiPlugin,
+    createChiiBridge,
+    DEFAULT_CHII_URL,
+    DEFAULT_CHOBITSU_URL,
+    getChiiFrontendUrl,
+  } from "./ChiiPlugin.js";
 
   const MAX_HISTORY = 500;
 
@@ -19,6 +26,10 @@
     catchlinks = undefined,
     adblock = undefined,
     extensions = undefined,
+    devtools = $bindable(false),
+    devtoolsHeight = $bindable(320),
+    chiiUrl = DEFAULT_CHII_URL,
+    chobitsuUrl = DEFAULT_CHOBITSU_URL,
     persist = false,
     trackHistory = true,
     initialHistory = undefined,
@@ -165,9 +176,13 @@
   let storageKey = $derived(getStorageKey());
 
   let frame = $state.raw();
+  let frameWrap = $state();
   let frameRef = $state();
   let internalEl = $state();
   let internalFrameRef = $state();
+  let devtoolsIframe = $state();
+  let devtoolsSession = $state(0);
+  let devtoolsDragging = $state(false);
   let activeInternal = $state.raw(null);
   let internalRenderKey = $state(0);
   let resetKey = $state(0);
@@ -181,6 +196,52 @@
   let currentFavicon = "";
   let currentEntryId = null;
   let headObserver = null;
+
+  let chiiSrc = $derived(getChiiFrontendUrl(chiiUrl));
+  let inspectableIframe = $derived(
+    activeInternal
+      ? activeInternal.route.component || activeInternal.route.snippet
+        ? null
+        : internalFrameRef
+      : frameRef,
+  );
+
+  $effect(() => {
+    if (!devtools || !devtoolsIframe || !inspectableIframe) return;
+    void devtoolsSession;
+
+    const bridge = createChiiBridge({
+      targetIframe: inspectableIframe,
+      devtoolsIframe,
+      chobitsuUrl,
+    });
+
+    return () => bridge.destroy();
+  });
+
+  function startDevtoolsResize(e) {
+    e.preventDefault();
+    devtoolsDragging = true;
+    const startY = e.clientY;
+    const startHeight = devtoolsHeight;
+    const containerHeight =
+      frameWrap?.getBoundingClientRect().height || window.innerHeight;
+    const maxHeight = Math.max(160, containerHeight - 100);
+
+    const onMove = (ev) => {
+      const next = startHeight + (startY - ev.clientY);
+      devtoolsHeight = Math.max(140, Math.min(maxHeight, next));
+    };
+
+    const onUp = () => {
+      devtoolsDragging = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
 
   $effect(() => {
     if (!storageKey || typeof localStorage === "undefined") return;
@@ -898,6 +959,13 @@
     const created = untrack(() => {
       const plugins = [
         new chemical.plugins.UrlWatcherPlugin((url) => handleUrlChange(url)),
+        new ChiiPlugin({
+          chobitsuUrl,
+          isEnabled: () => Boolean(devtools),
+          onDocumentReady: () => {
+            if (devtools) devtoolsSession++;
+          },
+        }),
         {
           name: "chemical-window-open",
           install(f, plugin) {
@@ -1104,77 +1172,231 @@
   export function fullscreen() {
     return getFrameElement()?.requestFullscreen?.();
   }
+
+  export function openDevtools() {
+    devtools = true;
+  }
+
+  export function closeDevtools() {
+    devtools = false;
+  }
+
+  export function toggleDevtools() {
+    devtools = !devtools;
+    return devtools;
+  }
+
+  export function isDevtoolsOpen() {
+    return Boolean(devtools);
+  }
 </script>
 
-{#if activeInternal}
-  {#key internalRenderKey}
-    {#if activeInternal.route.component}
-      {@const Component = activeInternal.route.component}
-      <div
-        bind:this={internalEl}
-        data-chemical-internal=""
-        data-internal-url={activeInternal.url}
-        onpointerdown={handlePointerDown}
-        onkeydown={handleKeydown}
-        class={className}
-        {...restProps}
-      >
-        <Component {...getInternalProps(activeInternal)} />
-      </div>
-    {:else if activeInternal.route.snippet}
-      <div
-        bind:this={internalEl}
-        data-chemical-internal=""
-        data-internal-url={activeInternal.url}
-        onpointerdown={handlePointerDown}
-        onkeydown={handleKeydown}
-        class={className}
-        {...restProps}
-      >
-        {@render activeInternal.route.snippet(
-          getInternalContext(activeInternal),
-        )}
-      </div>
+<div
+  bind:this={frameWrap}
+  data-chemical-frame=""
+  data-devtools-open={devtools || undefined}
+  data-devtools-dragging={devtoolsDragging || undefined}
+  class={className}
+>
+  <div class="chemical-frame-viewport">
+    {#if activeInternal}
+      {#key internalRenderKey}
+        {#if activeInternal.route.component}
+          {@const Component = activeInternal.route.component}
+          <div
+            bind:this={internalEl}
+            data-chemical-internal=""
+            data-internal-url={activeInternal.url}
+            onpointerdown={handlePointerDown}
+            onkeydown={handleKeydown}
+            {...restProps}
+          >
+            <Component {...getInternalProps(activeInternal)} />
+          </div>
+        {:else if activeInternal.route.snippet}
+          <div
+            bind:this={internalEl}
+            data-chemical-internal=""
+            data-internal-url={activeInternal.url}
+            onpointerdown={handlePointerDown}
+            onkeydown={handleKeydown}
+            {...restProps}
+          >
+            {@render activeInternal.route.snippet(
+              getInternalContext(activeInternal),
+            )}
+          </div>
+        {:else}
+          <iframe
+            bind:this={internalFrameRef}
+            data-chemical-internal=""
+            data-internal-url={activeInternal.url}
+            srcdoc={getInternalHtml(activeInternal)}
+            onload={(e) => {
+              bindInternalFrame(e.currentTarget, activeInternal);
+              if (devtools) devtoolsSession++;
+              onload?.(e);
+            }}
+            {...restProps}
+          ></iframe>
+        {/if}
+      {/key}
     {:else}
-      <iframe
-        bind:this={internalFrameRef}
-        data-chemical-internal=""
-        data-internal-url={activeInternal.url}
-        srcdoc={getInternalHtml(activeInternal)}
-        onload={(e) => {
-          bindInternalFrame(e.currentTarget, activeInternal);
-          onload?.(e);
-        }}
-        class={className}
-        {...restProps}
-      ></iframe>
+      {#key resetKey}
+        <iframe
+          bind:this={frameRef}
+          onload={(e) => {
+            bindFrameEvents();
+            observeHead(e.currentTarget);
+            syncMeta(e.currentTarget);
+            syncExtensionMeta({ status: "complete" });
+            if (pendingHistoryNav) {
+              if (historyNavSeen) clearPendingHistory();
+              else historyNavSettled = true;
+            }
+            onload?.(e);
+          }}
+          {...restProps}
+        ></iframe>
+      {/key}
     {/if}
-  {/key}
-{:else}
-  {#key resetKey}
-    <iframe
-      bind:this={frameRef}
-      onload={(e) => {
-        bindFrameEvents();
-        observeHead(e.currentTarget);
-        syncMeta(e.currentTarget);
-        syncExtensionMeta({ status: "complete" });
-        if (pendingHistoryNav) {
-          if (historyNavSeen) clearPendingHistory();
-          else historyNavSettled = true;
-        }
-        onload?.(e);
-      }}
-      class={className}
-      {...restProps}
-    ></iframe>
-  {/key}
-{/if}
+  </div>
+
+  {#if devtools}
+    <section
+      class="chemical-devtools"
+      style:height="{devtoolsHeight}px"
+      aria-label="DevTools"
+    >
+      <div
+        class="chemical-devtools-resizer"
+        role="separator"
+        aria-orientation="horizontal"
+        onpointerdown={startDevtoolsResize}
+      >
+        <button
+          type="button"
+          class="chemical-devtools-close"
+          onclick={closeDevtools}
+          aria-label="Close DevTools"
+          title="Close DevTools"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="chemical-devtools-body">
+        {#if inspectableIframe}
+          {#key devtoolsSession}
+            <iframe
+              bind:this={devtoolsIframe}
+              src={chiiSrc}
+              title="Chii DevTools"
+            ></iframe>
+          {/key}
+        {:else}
+          <div class="chemical-devtools-empty">
+            DevTools is only available on web pages.
+          </div>
+        {/if}
+      </div>
+    </section>
+  {/if}
+</div>
 
 <style>
+  :where(div[data-chemical-frame]) {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .chemical-frame-viewport {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    width: 100%;
+  }
+
+  div[data-devtools-dragging] .chemical-frame-viewport,
+  div[data-devtools-dragging] .chemical-devtools-body {
+    pointer-events: none;
+  }
+
+  :where(div[data-chemical-frame] iframe) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: none;
+  }
+
   :where(div[data-chemical-internal]) {
     width: 100%;
     height: 100%;
     overflow: auto;
+  }
+
+  .chemical-devtools {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    background: #202124;
+    border-top: 1px solid #3f4043;
+  }
+
+  .chemical-devtools-resizer {
+    position: relative;
+    height: 6px;
+    flex-shrink: 0;
+    cursor: row-resize;
+    background: #292a2d;
+  }
+
+  .chemical-devtools-resizer:hover {
+    background: #8ab4f8;
+  }
+
+  .chemical-devtools-close {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 2;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: rgba(32, 33, 36, 0.85);
+    color: #9aa0a6;
+    font-size: 11px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .chemical-devtools-close:hover {
+    background: rgba(255, 255, 255, 0.14);
+    color: #e8eaed;
+  }
+
+  .chemical-devtools-body {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+  }
+
+  .chemical-devtools-empty {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #9aa0a6;
+    font-size: 13px;
   }
 </style>

@@ -2,4 +2,5 @@ linkWorkspacePackages: false
 allowBuilds:
   '@mercuryworkshop/scramjet': true
   bufferutil: true
+  core-js: set this to true or false
   esbuild: true

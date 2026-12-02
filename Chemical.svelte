@@ -2,6 +2,7 @@
   import EpoxyTransport from "@mercuryworkshop/epoxy-transport";
   import LibcurlClient from "@mercuryworkshop/libcurl-transport";
   import { evaluate } from "mathjs";
+  import { ChiiPlugin } from "./ChiiPlugin.js";
   import { InternalUrlsPlugin } from "./InternalUrlsPlugin.js";
 
   let {
@@ -215,6 +216,9 @@
     },
     get ExtensionsPlugin() {
       return ExtensionsPlugin;
+    },
+    get ChiiPlugin() {
+      return ChiiPlugin;
     },
   };
 

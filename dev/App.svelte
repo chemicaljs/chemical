@@ -231,6 +231,15 @@
         >
           📌
         </button>
+        <button
+          type="button"
+          onclick={() => tabs.toggleDevtools()}
+          data-open={tabs?.isDevtoolsOpen() || undefined}
+          aria-label="Toggle DevTools"
+          title="Toggle DevTools"
+        >
+          &lt;/&gt;
+        </button>
       </div>
 
       <TabFrame class="viewport" />
