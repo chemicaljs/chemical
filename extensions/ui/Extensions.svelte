@@ -157,12 +157,35 @@
   let installing = $state(false);
   let fileInputEl = $state();
   let popupHost = $state(null);
+  let triggerEl = null;
 
   const boundaries = new Set();
+  const actionEls = new Map();
 
   let pinned = $derived(
     list.filter((ext) => ext.enabled && !unpinnedIds.includes(ext.id)),
   );
+
+  function isVisibleAnchor(el) {
+    if (!el?.isConnected || typeof el.getBoundingClientRect !== "function") {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 || rect.height > 0;
+  }
+
+  function resolveAnchor(extId, anchor) {
+    if (
+      isVisibleAnchor(anchor) &&
+      !anchor.closest?.("[data-extensions-menu]")
+    ) {
+      return anchor;
+    }
+    const actionEl = actionEls.get(extId);
+    if (isVisibleAnchor(actionEl)) return actionEl;
+    if (isVisibleAnchor(triggerEl)) return triggerEl;
+    return null;
+  }
 
   $effect(() => {
     if (!unpinnedKey || typeof localStorage === "undefined") return;
@@ -262,6 +285,8 @@
         ? list.find((item) => item.id === extOrId)
         : extOrId;
     if (!ext || !ext.enabled || !manager) return;
+
+    const resolvedAnchor = resolveAnchor(ext.id, anchor);
     open = false;
 
     if (manager.isPopupOpen?.(ext.id) || manager.popups?.has?.(ext.id)) {
@@ -271,7 +296,10 @@
 
     try {
       if (ext.hasPopup) {
-        await manager.openPopup(ext.id, undefined, { ...options, anchor });
+        await manager.openPopup(ext.id, undefined, {
+          ...options,
+          anchor: resolvedAnchor,
+        });
       } else {
         manager.clickAction(ext.id);
       }
@@ -341,6 +369,7 @@
   }
 
   export function openMenu() {
+    closePopup();
     open = true;
   }
 
@@ -349,6 +378,7 @@
   }
 
   export function toggleMenu() {
+    if (!open) closePopup();
     open = !open;
   }
 
@@ -376,7 +406,9 @@
       return open;
     },
     set open(value) {
-      open = Boolean(value);
+      const next = Boolean(value);
+      if (next) closePopup();
+      open = next;
     },
     get openPopupId() {
       return openPopupId;
@@ -409,6 +441,22 @@
       if (!el) return () => {};
       boundaries.add(el);
       return () => boundaries.delete(el);
+    },
+    registerTrigger(el) {
+      if (!el) return () => {};
+      triggerEl = el;
+      boundaries.add(el);
+      return () => {
+        if (triggerEl === el) triggerEl = null;
+        boundaries.delete(el);
+      };
+    },
+    registerAction(id, el) {
+      if (!id || !el) return () => {};
+      actionEls.set(id, el);
+      return () => {
+        if (actionEls.get(id) === el) actionEls.delete(id);
+      };
     },
     registerPopupHost(host) {
       popupHost = host;

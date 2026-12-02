@@ -6,7 +6,7 @@
 
   let el = $state();
 
-  $effect(() => ctx.registerBoundary(el));
+  $effect(() => ctx.registerTrigger(el));
 </script>
 
 <button

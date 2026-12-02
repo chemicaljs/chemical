@@ -1,8 +1,8 @@
 <script>
   import { getContext } from "svelte";
-  import ExtensionScope from "./ExtensionScope.svelte";
-  import ExtensionIcon from "./ExtensionIcon.svelte";
   import ExtensionBadge from "./ExtensionBadge.svelte";
+  import ExtensionIcon from "./ExtensionIcon.svelte";
+  import ExtensionScope from "./ExtensionScope.svelte";
 
   let {
     filter = undefined,
@@ -13,11 +13,25 @@
 
   const ctx = getContext("chemical:extensions");
   let items = $derived(filter ? ctx.list.filter(filter) : ctx.pinned);
+
+  function trackAction(node, id) {
+    let cleanup = ctx.registerAction?.(id, node);
+    return {
+      update(nextId) {
+        cleanup?.();
+        cleanup = ctx.registerAction?.(nextId, node);
+      },
+      destroy() {
+        cleanup?.();
+      },
+    };
+  }
 </script>
 
 {#each items as ext (ext.id)}
   {@const isOpen = ctx.openPopupId === ext.id}
   <button
+    use:trackAction={ext.id}
     type="button"
     data-extension-action=""
     data-extension-id={ext.id}

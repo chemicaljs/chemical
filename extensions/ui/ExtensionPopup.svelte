@@ -1,36 +1,16 @@
-<script>
-  import { flushSync, getContext } from "svelte";
-
-  let {
-    width = undefined,
-    height = undefined,
-    minWidth = 160,
-    minHeight = 60,
-    maxWidth = 800,
-    maxHeight = 600,
-    gap = 8,
-    positioned = true,
-    header = undefined,
-    footer = undefined,
-    ...restProps
-  } = $props();
-
-  const ctx = getContext("chemical:extensions");
-
-  let active = $state(null);
-  let popupEl = $state();
-  let bodyEl = $state();
-
-  function getChromeSize() {
-    if (!popupEl || !bodyEl) return { w: 0, h: 0 };
-    return {
-      w: Math.max(0, popupEl.offsetWidth - bodyEl.offsetWidth),
-      h: Math.max(0, popupEl.offsetHeight - bodyEl.offsetHeight),
-    };
+function getAnchorRect(anchor) {
+    if (
+      !anchor?.isConnected ||
+      typeof anchor.getBoundingClientRect !== "function"
+    ) {
+      return null;
+    }
+    const rect = anchor.getBoundingClientRect();
+    return rect.width > 0 || rect.height > 0 ? rect : null;
   }
 
   function getBounds(anchor, fixedWidth, fixedHeight) {
-    const rect = anchor?.getBoundingClientRect?.();
+    const rect = getAnchorRect(anchor);
     const chrome = getChromeSize();
     const availW = Math.min(maxWidth, window.innerWidth - 16 - chrome.w);
     const availBelow = rect
@@ -59,7 +39,7 @@
     if (!positioned) {
       return `width:${w}px;height:${h}px;`;
     }
-    const rect = anchor?.getBoundingClientRect?.();
+    const rect = getAnchorRect(anchor);
     if (!rect) {
       return `position:fixed;top:12px;right:12px;width:${w}px;height:min(${h}px, calc(100vh - 24px));`;
     }

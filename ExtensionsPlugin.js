@@ -544,6 +544,12 @@ export class ExtensionsPlugin extends ExtensionsEngine {
       : null;
     const gap = 8;
 
+    const getAnchorRect = () => {
+      if (!anchor?.isConnected) return null;
+      const rect = anchor.getBoundingClientRect();
+      return rect.width > 0 || rect.height > 0 ? rect : null;
+    };
+
     const root = document.createElement("div");
     root.className = "chemical-extension-popup";
     root.dataset.extId = extId;
@@ -586,7 +592,7 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     });
 
     const getBounds = () => {
-      const rect = anchor?.getBoundingClientRect?.();
+      const rect = getAnchorRect();
       const chrome = getChromeSize();
       const maxWidth = Math.min(
         POPUP_MAX_WIDTH,
@@ -604,7 +610,7 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     };
 
     const applyLayout = (contentW, contentH) => {
-      const rect = anchor?.getBoundingClientRect?.();
+      const rect = getAnchorRect();
       const chrome = getChromeSize();
       const w = contentW + chrome.w;
       const h = contentH + chrome.h;
@@ -680,7 +686,12 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     }
 
     const onPointerDown = (e) => {
-      if (root.contains(e.target) || anchor?.contains?.(e.target)) return;
+      if (
+        root.contains(e.target) ||
+        (anchor?.isConnected && anchor.contains?.(e.target))
+      ) {
+        return;
+      }
       this.closePopup(extId);
     };
     const onKey = (e) => {
