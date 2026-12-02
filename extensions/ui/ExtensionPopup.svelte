@@ -2,8 +2,12 @@
   import { flushSync, getContext } from "svelte";
 
   let {
-    width = 400,
-    height = 520,
+    width = undefined,
+    height = undefined,
+    minWidth = 160,
+    minHeight = 60,
+    maxWidth = 800,
+    maxHeight = 600,
     gap = 8,
     positioned = true,
     header = undefined,
@@ -17,38 +21,124 @@
   let popupEl = $state();
   let bodyEl = $state();
 
-  function computeStyle(anchor, w, h) {
-    if (!positioned) return "";
+  function getChromeSize() {
+    if (!popupEl || !bodyEl) return { w: 0, h: 0 };
+    return {
+      w: Math.max(0, popupEl.offsetWidth - bodyEl.offsetWidth),
+      h: Math.max(0, popupEl.offsetHeight - bodyEl.offsetHeight),
+    };
+  }
+
+  function getBounds(anchor, fixedWidth, fixedHeight) {
+    const rect = anchor?.getBoundingClientRect?.();
+    const chrome = getChromeSize();
+    const availW = Math.min(maxWidth, window.innerWidth - 16 - chrome.w);
+    const availBelow = rect
+      ? window.innerHeight - rect.bottom - gap - 8
+      : window.innerHeight - 24;
+    const availAbove = rect ? rect.top - gap - 8 : 0;
+    const availH = Math.min(
+      maxHeight,
+      Math.max(minHeight, Math.max(availBelow, availAbove) - chrome.h),
+    );
+    return {
+      fixedWidth,
+      fixedHeight,
+      minWidth,
+      minHeight,
+      maxWidth: Math.max(minWidth, availW),
+      maxHeight: Math.max(minHeight, availH),
+    };
+  }
+
+  function computeStyle(anchor, contentW, contentH) {
+    const chrome = getChromeSize();
+    const w = contentW + chrome.w;
+    const h = contentH + chrome.h;
+
+    if (!positioned) {
+      return `width:${w}px;height:${h}px;`;
+    }
     const rect = anchor?.getBoundingClientRect?.();
     if (!rect) {
       return `position:fixed;top:12px;right:12px;width:${w}px;height:min(${h}px, calc(100vh - 24px));`;
     }
-    const maxHeight = Math.max(180, window.innerHeight - rect.bottom - 16);
+    const availBelow = window.innerHeight - rect.bottom - gap - 8;
+    const availAbove = rect.top - gap - 8;
+    const openAbove = availBelow < h && availAbove > availBelow;
+    const clampedH = Math.min(
+      h,
+      Math.max(minHeight, openAbove ? availAbove : availBelow),
+    );
     const left = Math.round(
       Math.max(8, Math.min(rect.right - w, window.innerWidth - w - 8)),
     );
     const top = Math.round(
-      Math.min(
-        rect.bottom + gap,
-        window.innerHeight - Math.min(h, maxHeight) - 8,
-      ),
+      openAbove
+        ? Math.max(8, rect.top - gap - clampedH)
+        : Math.min(rect.bottom + gap, window.innerHeight - clampedH - 8),
     );
-    return `position:fixed;top:${top}px;left:${left}px;width:${w}px;height:min(${h}px, ${maxHeight}px);`;
+    return `position:fixed;top:${top}px;left:${left}px;width:${w}px;height:${clampedH}px;`;
   }
 
   $effect(() =>
     ctx.registerPopupHost({
       mount(ext, iframe, options = {}) {
-        const w = Number.parseInt(String(options.width ?? width), 10) || width;
-        const h =
-          Number.parseInt(String(options.height ?? height), 10) || height;
+        const fixedWidth = options.width ?? width ?? null;
+        const fixedHeight = options.height ?? height ?? null;
         const anchor = options.anchor ?? null;
+        const hasFixedSize = Boolean(fixedWidth && fixedHeight);
+        const initialBounds = getBounds(anchor, fixedWidth, fixedHeight);
+
+        const initialW = fixedWidth ?? initialBounds.maxWidth;
+        const initialH = fixedHeight ?? minHeight;
 
         flushSync(() => {
-          active = { ext, anchor, style: computeStyle(anchor, w, h) };
+          active = {
+            ext,
+            anchor,
+            ready: hasFixedSize,
+            style: computeStyle(anchor, initialW, initialH),
+          };
         });
 
         bodyEl?.appendChild(iframe);
+
+        let stopObserve = null;
+        let revealTimer = 0;
+        let revealed = hasFixedSize;
+
+        const reveal = () => {
+          if (revealed || active?.ext.id !== ext.id) return;
+          revealed = true;
+          active.ready = true;
+          try {
+            iframe.contentWindow?.focus?.();
+          } catch {}
+        };
+
+        if (!revealed && ctx.manager?.observePopupSize) {
+          revealTimer = setTimeout(() => {
+            if (active?.ext.id !== ext.id) return;
+            active.style = computeStyle(
+              anchor,
+              fixedWidth ?? 360,
+              fixedHeight ?? 480,
+            );
+            reveal();
+          }, 2000);
+
+          stopObserve = ctx.manager.observePopupSize(
+            iframe,
+            ({ width: w, height: h }) => {
+              if (active?.ext.id !== ext.id) return;
+              clearTimeout(revealTimer);
+              active.style = computeStyle(anchor, w, h);
+              reveal();
+            },
+            () => getBounds(anchor, fixedWidth, fixedHeight),
+          );
+        }
 
         const onPointerDown = (e) => {
           if (popupEl?.contains(e.target) || anchor?.contains?.(e.target)) {
@@ -73,6 +163,8 @@
         window.addEventListener("blur", onBlur);
 
         return () => {
+          clearTimeout(revealTimer);
+          stopObserve?.();
           document.removeEventListener("pointerdown", onPointerDown, true);
           document.removeEventListener("keydown", onKey, true);
           window.removeEventListener("blur", onBlur);
@@ -91,7 +183,10 @@
     aria-label={`${active.ext.name || active.ext.id} popup`}
     data-extension-popup=""
     data-extension-id={active.ext.id}
+    data-ready={active.ready || undefined}
     style={active.style || undefined}
+    style:visibility={active.ready ? undefined : "hidden"}
+    style:pointer-events={active.ready ? undefined : "none"}
     {...restProps}
   >
     {@render header?.({

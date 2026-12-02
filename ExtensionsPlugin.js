@@ -22,12 +22,226 @@ export {
   urlMatchesPatterns,
 } from "./extensions/index.ts";
 
+const DEFAULT_POPUP_WIDTH = 360;
+const DEFAULT_POPUP_HEIGHT = 480;
+const POPUP_MIN_WIDTH = 160;
+const POPUP_MIN_HEIGHT = 60;
+const POPUP_MAX_WIDTH = 800;
+const POPUP_MAX_HEIGHT = 600;
+
 function titleOf(element) {
   try {
     return element?.contentDocument?.title ?? "";
   } catch {
     return "";
   }
+}
+
+function hasRenderableContent(body) {
+  if (!body) return false;
+  if (body.textContent?.trim()) return true;
+  return Boolean(
+    body.querySelector(
+      "canvas, img, svg, video, input, button, select, textarea, iframe",
+    ),
+  );
+}
+
+function measureChildrenBounds(body, win) {
+  let maxRight = 0;
+  let maxBottom = 0;
+  let visible = 0;
+
+  for (const child of body.children) {
+    const cs = win.getComputedStyle(child);
+    if (cs.display === "none" || cs.position === "fixed") continue;
+    const r = child.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) continue;
+    visible++;
+    const right = r.right + (parseFloat(cs.marginRight) || 0);
+    const bottom = r.bottom + (parseFloat(cs.marginBottom) || 0);
+    if (right > maxRight) maxRight = right;
+    if (bottom > maxBottom) maxBottom = bottom;
+  }
+
+  return { maxRight, maxBottom, visible };
+}
+
+function measurePopupInitial(iframe, bounds) {
+  const doc = iframe?.contentDocument;
+  const win = iframe?.contentWindow;
+  if (!doc?.documentElement || !doc.body || !win) return null;
+  if (doc.location?.href === "about:blank" && !hasRenderableContent(doc.body)) {
+    return null;
+  }
+  if (!hasRenderableContent(doc.body)) return null;
+
+  const html = doc.documentElement;
+  const body = doc.body;
+  const {
+    fixedWidth = null,
+    fixedHeight = null,
+    minWidth = POPUP_MIN_WIDTH,
+    maxWidth = POPUP_MAX_WIDTH,
+    minHeight = POPUP_MIN_HEIGHT,
+    maxHeight = POPUP_MAX_HEIGHT,
+    defaultWidth = DEFAULT_POPUP_WIDTH,
+    defaultHeight = DEFAULT_POPUP_HEIGHT,
+  } = bounds;
+
+  const prevIframeW = iframe.style.width;
+  const prevIframeH = iframe.style.height;
+
+  let width = fixedWidth;
+  if (!width) {
+    iframe.style.width = `${maxWidth}px`;
+    iframe.style.height = `${minHeight}px`;
+
+    const viewportW = iframe.clientWidth || maxWidth;
+    const bodyStyle = win.getComputedStyle(body);
+    const mLeft = parseFloat(bodyStyle.marginLeft) || 0;
+    const mRight = parseFloat(bodyStyle.marginRight) || 0;
+    const htmlRect = html.getBoundingClientRect();
+    const bodyRect = body.getBoundingClientRect();
+    const isAutoCentered =
+      mLeft >= 16 &&
+      Math.abs(mLeft - mRight) <= 1 &&
+      bodyRect.width + mLeft + mRight >= viewportW - 2;
+    const bodyMarginX = isAutoCentered ? 0 : mLeft + mRight;
+
+    let rawWidth = 0;
+    if (html.scrollWidth > viewportW + 1) {
+      rawWidth = html.scrollWidth;
+    } else if (htmlRect.width > 16 && htmlRect.width < viewportW - 1) {
+      rawWidth = Math.max(htmlRect.width, html.scrollWidth);
+    } else if (
+      bodyRect.width > 16 &&
+      bodyRect.width + bodyMarginX < viewportW - 1
+    ) {
+      rawWidth = Math.max(
+        bodyRect.width + bodyMarginX,
+        body.scrollWidth + bodyMarginX,
+      );
+    } else {
+      const prevBodyW = body.style.width;
+      body.style.width = "fit-content";
+
+      const fitRect = body.getBoundingClientRect();
+      const fitStyle = win.getComputedStyle(body);
+      const fitLeft = parseFloat(fitStyle.marginLeft) || 0;
+      const fitRight = parseFloat(fitStyle.marginRight) || 0;
+      const fitCentered =
+        fitLeft >= 16 &&
+        Math.abs(fitLeft - fitRight) <= 1 &&
+        fitRect.width + fitLeft + fitRight >= viewportW - 2;
+      const fitMarginX = fitCentered ? 0 : fitLeft + fitRight;
+      const fitW = Math.max(fitRect.width, body.scrollWidth) + fitMarginX;
+
+      body.style.width = prevBodyW;
+      rawWidth = fitW > 16 && fitW < maxWidth - 1 ? fitW : defaultWidth;
+    }
+
+    width = Math.ceil(
+      Math.max(minWidth, Math.min(maxWidth, rawWidth || defaultWidth)),
+    );
+  }
+
+  let height = fixedHeight;
+  if (!height) {
+    iframe.style.width = `${width}px`;
+    iframe.style.height = "1px";
+
+    const bodyStyle = win.getComputedStyle(body);
+    const mTop = parseFloat(bodyStyle.marginTop) || 0;
+    const mBottom = parseFloat(bodyStyle.marginBottom) || 0;
+    const padBottom = parseFloat(bodyStyle.paddingBottom) || 0;
+    const borderBottom = parseFloat(bodyStyle.borderBottomWidth) || 0;
+
+    const bodyRect = body.getBoundingClientRect();
+    const children = measureChildrenBounds(body, win);
+    const childBottom =
+      children.visible > 0 && children.maxBottom > 16
+        ? children.maxBottom + padBottom + borderBottom + mBottom
+        : 0;
+
+    const rawHeight = Math.max(
+      html.scrollHeight,
+      body.scrollHeight + mTop + mBottom,
+      bodyRect.bottom + mBottom,
+      childBottom,
+    );
+
+    height = Math.ceil(
+      Math.max(
+        minHeight,
+        Math.min(maxHeight, rawHeight > 16 ? rawHeight : defaultHeight),
+      ),
+    );
+  }
+
+  iframe.style.width = prevIframeW;
+  iframe.style.height = prevIframeH;
+
+  return { width, height };
+}
+
+function measurePopupSteady(iframe, bounds, currentSize) {
+  const doc = iframe?.contentDocument;
+  const win = iframe?.contentWindow;
+  if (!doc?.documentElement || !doc.body || !win) return null;
+
+  const html = doc.documentElement;
+  const body = doc.body;
+  const {
+    fixedWidth = null,
+    fixedHeight = null,
+    minWidth = POPUP_MIN_WIDTH,
+    maxWidth = POPUP_MAX_WIDTH,
+    minHeight = POPUP_MIN_HEIGHT,
+    maxHeight = POPUP_MAX_HEIGHT,
+  } = bounds;
+
+  const viewportW = iframe.clientWidth || currentSize.width;
+  const viewportH = iframe.clientHeight || currentSize.height;
+
+  const bodyStyle = win.getComputedStyle(body);
+  const mTop = parseFloat(bodyStyle.marginTop) || 0;
+  const mBottom = parseFloat(bodyStyle.marginBottom) || 0;
+  const padBottom = parseFloat(bodyStyle.paddingBottom) || 0;
+  const borderBottom = parseFloat(bodyStyle.borderBottomWidth) || 0;
+  const bodyRect = body.getBoundingClientRect();
+
+  let width = fixedWidth ?? currentSize.width;
+  if (!fixedWidth && html.scrollWidth > viewportW + 1) {
+    width = Math.ceil(Math.max(minWidth, Math.min(maxWidth, html.scrollWidth)));
+  }
+
+  let height = fixedHeight ?? currentSize.height;
+  if (!fixedHeight) {
+    const children = measureChildrenBounds(body, win);
+    const childBottom =
+      children.visible > 0 && children.maxBottom > 16
+        ? children.maxBottom + padBottom + borderBottom + mBottom
+        : 0;
+
+    const bodyFillsViewport =
+      bodyRect.height >= viewportH - 1 && bodyRect.height <= viewportH + 1;
+
+    let rawHeight = viewportH;
+    if (!bodyFillsViewport) {
+      rawHeight = Math.max(bodyRect.bottom + mBottom, childBottom);
+    } else if (body.scrollHeight > body.clientHeight + 1) {
+      rawHeight = body.scrollHeight + mTop + mBottom;
+    } else if (childBottom > viewportH + 1) {
+      rawHeight = childBottom;
+    }
+
+    height = Math.ceil(
+      Math.max(minHeight, Math.min(maxHeight, rawHeight || viewportH)),
+    );
+  }
+
+  return { width, height };
 }
 
 export class ExtensionsPlugin extends ExtensionsEngine {
@@ -141,6 +355,129 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     };
   }
 
+  observePopupSize(iframe, onResize, options = {}) {
+    let disposed = false;
+    let measured = false;
+    let rafId = 0;
+    let lastSize = { width: 0, height: 0 };
+    let ro = null;
+    let initMo = null;
+
+    const getBounds = () =>
+      typeof options === "function" ? options() : options;
+
+    const disconnectDoc = () => {
+      ro?.disconnect();
+      ro = null;
+      initMo?.disconnect();
+      initMo = null;
+    };
+
+    const startSteadyObserver = (doc) => {
+      if (disposed || ro || typeof ResizeObserver === "undefined") return;
+      ro = new ResizeObserver(() => scheduleSteady());
+      ro.observe(doc.body);
+      for (const child of doc.body.children) {
+        ro.observe(child);
+      }
+    };
+
+    const applySize = (size) => {
+      if (
+        Math.abs(size.width - lastSize.width) > 1 ||
+        Math.abs(size.height - lastSize.height) > 1
+      ) {
+        lastSize = size;
+        onResize(size);
+      }
+    };
+
+    const runInitial = () => {
+      rafId = 0;
+      if (disposed || measured) return;
+      try {
+        const size = measurePopupInitial(iframe, getBounds());
+        if (!size) return;
+        measured = true;
+        initMo?.disconnect();
+        initMo = null;
+        applySize(size);
+        const doc = iframe.contentDocument;
+        if (doc?.body) {
+          requestAnimationFrame(() => {
+            if (!disposed) startSteadyObserver(doc);
+          });
+        }
+      } catch {}
+    };
+
+    const runSteady = () => {
+      rafId = 0;
+      if (disposed || !measured) return;
+      try {
+        const size = measurePopupSteady(iframe, getBounds(), lastSize);
+        if (size) applySize(size);
+      } catch {}
+    };
+
+    const scheduleInitial = () => {
+      if (disposed || measured || rafId) return;
+      rafId = requestAnimationFrame(runInitial);
+    };
+
+    const scheduleSteady = () => {
+      if (disposed || !measured || rafId) return;
+      rafId = requestAnimationFrame(runSteady);
+    };
+
+    const onWindowResize = () => {
+      if (measured) scheduleSteady();
+    };
+
+    const attachDoc = () => {
+      if (disposed) return;
+      disconnectDoc();
+      try {
+        const doc = iframe.contentDocument;
+        if (!doc?.documentElement || !doc.body) return;
+        if (
+          doc.location?.href === "about:blank" &&
+          !hasRenderableContent(doc.body)
+        ) {
+          return;
+        }
+
+        runInitial();
+
+        if (!measured) {
+          initMo = new MutationObserver(() => scheduleInitial());
+          initMo.observe(doc.body, { childList: true, subtree: true });
+        }
+
+        doc.fonts?.ready
+          ?.then?.(() => {
+            if (measured) scheduleSteady();
+            else scheduleInitial();
+          })
+          .catch?.(() => {});
+      } catch {}
+    };
+
+    iframe.addEventListener("load", attachDoc);
+    window.addEventListener("resize", onWindowResize);
+    if (iframe.contentDocument?.readyState === "complete") {
+      attachDoc();
+    }
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      iframe.removeEventListener("load", attachDoc);
+      window.removeEventListener("resize", onWindowResize);
+      disconnectDoc();
+    };
+  }
+
   getOpenPopupId() {
     return this.popups.keys().next().value ?? null;
   }
@@ -196,32 +533,16 @@ export class ExtensionsPlugin extends ExtensionsEngine {
       return true;
     }
 
-    const width = Number.parseInt(String(options.width ?? "400"), 10) || 400;
-    const height = Number.parseInt(String(options.height ?? "520"), 10) || 520;
+    const fixedWidth = options.width
+      ? Number.parseInt(String(options.width), 10) || null
+      : null;
+    const fixedHeight = options.height
+      ? Number.parseInt(String(options.height), 10) || null
+      : null;
     const anchor = options.anchor?.getBoundingClientRect
       ? options.anchor
       : null;
-    const rect = anchor?.getBoundingClientRect?.();
     const gap = 8;
-    const maxHeight = rect
-      ? Math.max(180, window.innerHeight - rect.bottom - 16)
-      : Math.min(height, window.innerHeight - 24);
-    const left = rect
-      ? Math.round(
-          Math.max(
-            8,
-            Math.min(rect.right - width, window.innerWidth - width - 8),
-          ),
-        )
-      : null;
-    const top = rect
-      ? Math.round(
-          Math.min(
-            rect.bottom + gap,
-            window.innerHeight - Math.min(height, maxHeight) - 8,
-          ),
-        )
-      : null;
 
     const root = document.createElement("div");
     root.className = "chemical-extension-popup";
@@ -231,47 +552,24 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     Object.assign(root.style, {
       position: "fixed",
       zIndex: "2147483647",
-      top: rect ? `${top}px` : "12px",
-      left: rect ? `${left}px` : "auto",
-      right: rect ? "auto" : "12px",
-      width: `${width}px`,
-      height: `min(${height}px, ${maxHeight}px)`,
+      boxSizing: "border-box",
       maxWidth: "calc(100vw - 16px)",
       maxHeight: "calc(100vh - 16px)",
       background: "#fff",
       border: "1px solid #dadce0",
-      borderRadius: "10px",
       boxShadow: "0 4px 16px rgba(0,0,0,.2), 0 1px 2px rgba(0,0,0,.1)",
-      overflow: "visible",
+      overflow: "hidden",
       display: "flex",
       flexDirection: "column",
       fontFamily: "system-ui, -apple-system, sans-serif",
+      visibility: fixedWidth && fixedHeight ? "visible" : "hidden",
+      pointerEvents: fixedWidth && fixedHeight ? "auto" : "none",
     });
-
-    if (rect) {
-      const arrow = document.createElement("div");
-      const center = rect.left + rect.width / 2 - left;
-      const arrowX = Math.max(12, Math.min(width - 12, center));
-      Object.assign(arrow.style, {
-        position: "absolute",
-        top: "-7px",
-        right: `${Math.max(4, Math.min(width - 16, width - arrowX - 6))}px`,
-        width: "12px",
-        height: "12px",
-        background: "#fff",
-        borderLeft: "1px solid #dadce0",
-        borderTop: "1px solid #dadce0",
-        transform: "rotate(45deg)",
-        pointerEvents: "none",
-      });
-      root.appendChild(arrow);
-    }
 
     const body = document.createElement("div");
     Object.assign(body.style, {
       flex: "1",
       minHeight: "0",
-      borderRadius: "9px",
       overflow: "hidden",
       background: "#fff",
     });
@@ -281,6 +579,105 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     body.appendChild(iframe);
     root.appendChild(body);
     (this.popupRoot ?? document.body).appendChild(root);
+
+    const getChromeSize = () => ({
+      w: Math.max(0, root.offsetWidth - body.offsetWidth),
+      h: Math.max(0, root.offsetHeight - body.offsetHeight),
+    });
+
+    const getBounds = () => {
+      const rect = anchor?.getBoundingClientRect?.();
+      const chrome = getChromeSize();
+      const maxWidth = Math.min(
+        POPUP_MAX_WIDTH,
+        window.innerWidth - 16 - chrome.w,
+      );
+      const availBelow = rect
+        ? window.innerHeight - rect.bottom - gap - 8
+        : window.innerHeight - 24;
+      const availAbove = rect ? rect.top - gap - 8 : 0;
+      const maxHeight = Math.min(
+        POPUP_MAX_HEIGHT,
+        Math.max(POPUP_MIN_HEIGHT, Math.max(availBelow, availAbove) - chrome.h),
+      );
+      return { fixedWidth, fixedHeight, maxWidth, maxHeight };
+    };
+
+    const applyLayout = (contentW, contentH) => {
+      const rect = anchor?.getBoundingClientRect?.();
+      const chrome = getChromeSize();
+      const w = contentW + chrome.w;
+      const h = contentH + chrome.h;
+
+      root.style.width = `${w}px`;
+      root.style.height = `${h}px`;
+
+      if (rect) {
+        const availBelow = window.innerHeight - rect.bottom - gap - 8;
+        const availAbove = rect.top - gap - 8;
+        const openAbove = availBelow < h && availAbove > availBelow;
+        const clampedH = Math.min(
+          h,
+          Math.max(POPUP_MIN_HEIGHT, openAbove ? availAbove : availBelow),
+        );
+        const left = Math.round(
+          Math.max(8, Math.min(rect.right - w, window.innerWidth - w - 8)),
+        );
+        const top = Math.round(
+          openAbove
+            ? Math.max(8, rect.top - gap - clampedH)
+            : Math.min(rect.bottom + gap, window.innerHeight - clampedH - 8),
+        );
+        root.style.top = `${top}px`;
+        root.style.left = `${left}px`;
+        root.style.right = "auto";
+        root.style.height = `${clampedH}px`;
+      } else {
+        root.style.top = "12px";
+        root.style.left = "auto";
+        root.style.right = "12px";
+      }
+    };
+
+    const initialBounds = getBounds();
+    applyLayout(
+      fixedWidth ?? initialBounds.maxWidth,
+      fixedHeight ?? POPUP_MIN_HEIGHT,
+    );
+
+    let stopObserve = null;
+    let revealTimer = 0;
+    let revealed = Boolean(fixedWidth && fixedHeight);
+
+    const reveal = () => {
+      if (revealed) return;
+      revealed = true;
+      root.style.visibility = "visible";
+      root.style.pointerEvents = "auto";
+      try {
+        iframe.contentWindow?.focus?.();
+      } catch {}
+    };
+
+    if (!revealed) {
+      revealTimer = setTimeout(() => {
+        applyLayout(
+          fixedWidth ?? DEFAULT_POPUP_WIDTH,
+          fixedHeight ?? DEFAULT_POPUP_HEIGHT,
+        );
+        reveal();
+      }, 2000);
+
+      stopObserve = this.observePopupSize(
+        iframe,
+        ({ width: w, height: h }) => {
+          clearTimeout(revealTimer);
+          applyLayout(w, h);
+          reveal();
+        },
+        getBounds,
+      );
+    }
 
     const onPointerDown = (e) => {
       if (root.contains(e.target) || anchor?.contains?.(e.target)) return;
@@ -302,6 +699,8 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     window.addEventListener("blur", onBlur);
 
     const cleanup = () => {
+      clearTimeout(revealTimer);
+      stopObserve?.();
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", onBlur);

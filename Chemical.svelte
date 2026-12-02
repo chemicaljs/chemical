@@ -40,6 +40,7 @@
   let currentWisp = wisp;
   let extensionsPlugin = $state(null);
   let tabsAdapter = null;
+  let bootPromise = null;
 
   async function createTransport(kind = transport, wispUrl = wisp) {
     let instance;
@@ -54,17 +55,33 @@
     return instance;
   }
 
+  function startBoot() {
+    if (bootPromise || typeof window === "undefined") return bootPromise;
+    bootPromise = Promise.all([
+      navigator.serviceWorker
+        .register("/sw.js")
+        .then(() => navigator.serviceWorker.ready),
+      createTransport(),
+    ]);
+    return bootPromise;
+  }
+
   async function initialize() {
-    const [scramjetMod, controllerMod, utilsMod, adblockMod, extensionsMod] =
-      await Promise.all([
-        import("@mercuryworkshop/scramjet"),
-        import("@mercuryworkshop/scramjet-controller"),
-        import("@mercuryworkshop/scramjet-utils"),
-        import("./AdblockPlugin.js"),
-        extensionsProp
-          ? import("./ExtensionsPlugin.js")
-          : Promise.resolve(null),
-      ]);
+    const [
+      [registration, initialTransport],
+      scramjetMod,
+      controllerMod,
+      utilsMod,
+      adblockMod,
+      extensionsMod,
+    ] = await Promise.all([
+      startBoot(),
+      import("@mercuryworkshop/scramjet"),
+      import("@mercuryworkshop/scramjet-controller"),
+      import("@mercuryworkshop/scramjet-utils"),
+      import("./AdblockPlugin.js"),
+      extensionsProp ? import("./ExtensionsPlugin.js") : Promise.resolve(null),
+    ]);
 
     ({ defaultConfig } = scramjetMod);
     ({ Controller } = controllerMod);
@@ -83,14 +100,12 @@
       utilsMod.ManagedPlugin ??
       Object.getPrototypeOf(EventHandlerPlugin);
 
-    await navigator.serviceWorker.register("/sw.js");
-    const registration = await navigator.serviceWorker.ready;
     const serviceworker =
       navigator.serviceWorker.controller ?? registration.active;
 
     controller = new Controller({
       serviceworker,
-      transport: await createTransport(),
+      transport: initialTransport,
       scramjetConfig: defaultConfig,
     });
 
@@ -136,6 +151,10 @@
       }
     };
   }
+
+  $effect(() => {
+    startBoot();
+  });
 
   $effect(() => {
     if (scramjetLoaded && controllerLoaded && !initializing) {

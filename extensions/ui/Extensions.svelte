@@ -1,6 +1,9 @@
 <script>
   import { getContext, setContext } from "svelte";
 
+  const MAX_CACHED_ICON_BYTES = 48 * 1024;
+  const blobToDataCache = new Map();
+
   let {
     chemical = undefined,
     ready = undefined,
@@ -18,18 +21,23 @@
   const tabsCtx = getContext("chemical:tabs");
 
   let resolvedChemical = $derived(chemical ?? tabsCtx?.chemical);
-  let resolvedReady = $derived(ready ?? tabsCtx?.ready ?? true);
+  let resolvedReady = $derived(ready ?? tabsCtx?.ready ?? false);
   let manager = $derived(
     resolvedReady ? (resolvedChemical?.extensions ?? null) : null,
   );
 
-  function getStorageKey() {
+  function getUnpinnedKey() {
     if (persist === true) return "chemical:unpinned-extensions";
     return typeof persist === "string" && persist ? persist : null;
   }
 
+  function getCacheKey() {
+    if (persist === true) return "chemical:extensions-cache";
+    return typeof persist === "string" && persist ? `${persist}:cache` : null;
+  }
+
   function loadUnpinned() {
-    const key = getStorageKey();
+    const key = getUnpinnedKey();
     if (!key || typeof localStorage === "undefined") return [];
     try {
       const ids = JSON.parse(localStorage.getItem(key) ?? "[]");
@@ -39,9 +47,112 @@
     }
   }
 
-  let storageKey = $derived(getStorageKey());
+  function loadCachedList() {
+    const key = getCacheKey();
+    if (!key || typeof localStorage === "undefined") return [];
+    try {
+      const raw = JSON.parse(localStorage.getItem(key) ?? "[]");
+      if (!Array.isArray(raw)) return [];
+      return raw.filter((item) => typeof item?.id === "string" && item.id);
+    } catch {
+      return [];
+    }
+  }
+
+  function serializeForCache(items, existingIcons) {
+    return items.map((ext) => {
+      let iconUrl = "";
+      if (typeof ext.iconUrl === "string") {
+        if (ext.iconUrl.startsWith("data:")) {
+          iconUrl = ext.iconUrl;
+        } else if (blobToDataCache.has(ext.iconUrl)) {
+          iconUrl = blobToDataCache.get(ext.iconUrl);
+        } else if (existingIcons.has(ext.id)) {
+          iconUrl = existingIcons.get(ext.id);
+        }
+      }
+      return {
+        id: ext.id,
+        name: ext.name ?? "",
+        title: ext.title ?? ext.name ?? "",
+        version: ext.version ?? "",
+        enabled: Boolean(ext.enabled),
+        hasPopup: Boolean(ext.hasPopup),
+        iconUrl,
+        badgeText: ext.badgeText ?? "",
+        badgeColor: ext.badgeColor ?? "",
+        badgeTextColor: ext.badgeTextColor ?? "",
+      };
+    });
+  }
+
+  function writeCache(items) {
+    const key = getCacheKey();
+    if (!key || typeof localStorage === "undefined") return;
+    const existingIcons = new Map();
+    for (const prev of loadCachedList()) {
+      if (prev.iconUrl?.startsWith("data:")) {
+        existingIcons.set(prev.id, prev.iconUrl);
+      }
+    }
+    const payload = serializeForCache(items, existingIcons);
+    try {
+      localStorage.setItem(key, JSON.stringify(payload));
+    } catch {
+      try {
+        localStorage.setItem(
+          key,
+          JSON.stringify(payload.map((entry) => ({ ...entry, iconUrl: "" }))),
+        );
+      } catch {}
+    }
+
+    let pendingConversions = 0;
+    for (const ext of items) {
+      if (
+        typeof ext.iconUrl === "string" &&
+        ext.iconUrl.startsWith("blob:") &&
+        !blobToDataCache.has(ext.iconUrl)
+      ) {
+        const blobUrl = ext.iconUrl;
+        blobToDataCache.set(blobUrl, "");
+        pendingConversions++;
+        fetch(blobUrl)
+          .then((res) => (res.ok ? res.blob() : null))
+          .then((blob) => {
+            if (!blob || blob.size > MAX_CACHED_ICON_BYTES) return;
+            return new Promise((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(reader.result);
+              reader.onerror = () => resolve("");
+              reader.readAsDataURL(blob);
+            });
+          })
+          .then((dataUrl) => {
+            if (typeof dataUrl === "string" && dataUrl.startsWith("data:")) {
+              blobToDataCache.set(blobUrl, dataUrl);
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            pendingConversions--;
+            if (pendingConversions === 0 && manager) {
+              const latest = serializeForCache(
+                manager.getInstalledExtensions(),
+                existingIcons,
+              );
+              try {
+                localStorage.setItem(key, JSON.stringify(latest));
+              } catch {}
+            }
+          });
+      }
+    }
+  }
+
+  let unpinnedKey = $derived(getUnpinnedKey());
   let unpinnedIds = $state(loadUnpinned());
-  let list = $state([]);
+  let list = $state(loadCachedList());
   let openPopupId = $state(null);
   let installing = $state(false);
   let fileInputEl = $state();
@@ -54,22 +165,26 @@
   );
 
   $effect(() => {
-    if (!storageKey || typeof localStorage === "undefined") return;
+    if (!unpinnedKey || typeof localStorage === "undefined") return;
     try {
-      localStorage.setItem(storageKey, JSON.stringify(unpinnedIds));
+      localStorage.setItem(unpinnedKey, JSON.stringify(unpinnedIds));
     } catch {}
   });
 
   $effect(() => {
     const mgr = manager;
     if (!mgr) {
-      list = [];
-      openPopupId = null;
+      if (resolvedReady) {
+        list = [];
+        openPopupId = null;
+      }
       return;
     }
 
     const syncList = () => {
-      list = mgr.getInstalledExtensions();
+      const next = mgr.getInstalledExtensions();
+      list = next;
+      writeCache(next);
     };
     const syncPopup = (id) => {
       openPopupId = id ?? null;
@@ -182,7 +297,9 @@
       if (installed?.id) {
         unpinnedIds = unpinnedIds.filter((id) => id !== installed.id);
       }
-      list = manager.getInstalledExtensions();
+      const next = manager.getInstalledExtensions();
+      list = next;
+      writeCache(next);
       oninstall?.(installed);
       return installed;
     } catch (err) {
@@ -198,7 +315,9 @@
     try {
       await manager.uninstallExtension(id);
       unpinnedIds = unpinnedIds.filter((item) => item !== id);
-      list = manager.getInstalledExtensions();
+      const next = manager.getInstalledExtensions();
+      list = next;
+      writeCache(next);
       onuninstall?.({ id });
     } catch (err) {
       onerror?.(err);
@@ -209,7 +328,9 @@
     if (!id || !manager) return;
     try {
       await manager.reloadExtension(id);
-      list = manager.getInstalledExtensions();
+      const next = manager.getInstalledExtensions();
+      list = next;
+      writeCache(next);
     } catch (err) {
       onerror?.(err);
     }
@@ -263,6 +384,9 @@
     get installing() {
       return installing;
     },
+    get ready() {
+      return Boolean(manager);
+    },
     get manager() {
       return manager;
     },
@@ -311,7 +435,7 @@
   }}
 />
 
-{#if manager}
+{#if !resolvedReady || manager}
   <input
     bind:this={fileInputEl}
     data-extensions-input=""
