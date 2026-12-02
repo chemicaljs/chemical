@@ -631,6 +631,7 @@ export function installChromeWebStoreApi(
     },
     getFullChromeVersion(callback?: Listener) {
       return finish(win, runtime, callback, () => ({
+        version: CHROME_VERSION,
         version_number: CHROME_VERSION,
       }));
     },

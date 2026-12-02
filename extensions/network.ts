@@ -212,11 +212,20 @@ export async function onFetchRequest(
   // The Chrome Web Store only offers installs to browsers it thinks are Chrome.
   if (isChromeWebStore(url)) props.init.headers = spoofChromeHeaders(props.init.headers ?? []);
 
+  const tabId = info.kind === "tab" ? (info.tabId ?? -1) : -1;
+  const tabUrl = tabId >= 0 ? s.registry.tabs.get(tabId)?.url : undefined;
+  if (
+    isChromeWebStore(url) ||
+    (initiator && isChromeWebStore(initiator)) ||
+    (tabUrl && isChromeWebStore(tabUrl))
+  ) {
+    return;
+  }
+
   const dnrActive = s.hasDnrRules();
   const wrActive = hasWebRequestListeners(s);
   if (!dnrActive && !wrActive) return;
 
-  const tabId = info.kind === "tab" ? (info.tabId ?? -1) : -1;
   const type = resourceType(ctx.parsed, ctx.request);
   const frame = frameIdFor(s, tabId, ctx.parsed, type);
   const details: WebRequestDetails = {
