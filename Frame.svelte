@@ -27,7 +27,7 @@
     adblock = undefined,
     extensions = undefined,
     devtools = $bindable(false),
-    devtoolsHeight = $bindable(320),
+    devtoolsWidth = $bindable(555),
     chiiUrl = DEFAULT_CHII_URL,
     chobitsuUrl = DEFAULT_CHOBITSU_URL,
     persist = false,
@@ -214,6 +214,7 @@
       targetIframe: inspectableIframe,
       devtoolsIframe,
       chobitsuUrl,
+      onClose: closeDevtools,
     });
 
     return () => bridge.destroy();
@@ -222,15 +223,15 @@
   function startDevtoolsResize(e) {
     e.preventDefault();
     devtoolsDragging = true;
-    const startY = e.clientY;
-    const startHeight = devtoolsHeight;
-    const containerHeight =
-      frameWrap?.getBoundingClientRect().height || window.innerHeight;
-    const maxHeight = Math.max(160, containerHeight - 100);
+    const startX = e.clientX;
+    const startWidth = devtoolsWidth;
+    const containerWidth =
+      frameWrap?.getBoundingClientRect().width || window.innerWidth;
+    const maxWidth = Math.max(240, containerWidth - 200);
 
     const onMove = (ev) => {
-      const next = startHeight + (startY - ev.clientY);
-      devtoolsHeight = Math.max(140, Math.min(maxHeight, next));
+      const next = startWidth + (startX - ev.clientX);
+      devtoolsWidth = Math.max(240, Math.min(maxWidth, next));
     };
 
     const onUp = () => {
@@ -1265,25 +1266,15 @@
   {#if devtools}
     <section
       class="chemical-devtools"
-      style:height="{devtoolsHeight}px"
+      style:width="{devtoolsWidth}px"
       aria-label="DevTools"
     >
       <div
         class="chemical-devtools-resizer"
         role="separator"
-        aria-orientation="horizontal"
+        aria-orientation="vertical"
         onpointerdown={startDevtoolsResize}
-      >
-        <button
-          type="button"
-          class="chemical-devtools-close"
-          onclick={closeDevtools}
-          aria-label="Close DevTools"
-          title="Close DevTools"
-        >
-          ✕
-        </button>
-      </div>
+      ></div>
 
       <div class="chemical-devtools-body">
         {#if inspectableIframe}
@@ -1296,7 +1287,8 @@
           {/key}
         {:else}
           <div class="chemical-devtools-empty">
-            DevTools is only available on web pages.
+            <span>DevTools is only available on web pages.</span>
+            <button type="button" onclick={closeDevtools}>Close</button>
           </div>
         {/if}
       </div>
@@ -1307,7 +1299,7 @@
 <style>
   :where(div[data-chemical-frame]) {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     width: 100%;
     height: 100%;
     min-width: 0;
@@ -1318,7 +1310,7 @@
     flex: 1;
     min-width: 0;
     min-height: 0;
-    width: 100%;
+    height: 100%;
   }
 
   div[data-devtools-dragging] .chemical-frame-viewport,
@@ -1342,17 +1334,19 @@
   .chemical-devtools {
     position: relative;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     flex-shrink: 0;
+    max-width: 65%;
+    height: 100%;
     background: #202124;
-    border-top: 1px solid #3f4043;
+    border-left: 1px solid #3f4043;
   }
 
   .chemical-devtools-resizer {
-    position: relative;
-    height: 6px;
+    width: 6px;
+    height: 100%;
     flex-shrink: 0;
-    cursor: row-resize;
+    cursor: col-resize;
     background: #292a2d;
   }
 
@@ -1360,43 +1354,34 @@
     background: #8ab4f8;
   }
 
-  .chemical-devtools-close {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    z-index: 2;
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    border: 0;
-    border-radius: 6px;
-    background: rgba(32, 33, 36, 0.85);
-    color: #9aa0a6;
-    font-size: 11px;
-    line-height: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-  }
-
-  .chemical-devtools-close:hover {
-    background: rgba(255, 255, 255, 0.14);
-    color: #e8eaed;
-  }
-
   .chemical-devtools-body {
     flex: 1;
-    min-height: 0;
-    width: 100%;
+    min-width: 0;
+    height: 100%;
   }
 
   .chemical-devtools-empty {
     height: 100%;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: 10px;
     color: #9aa0a6;
     font-size: 13px;
+  }
+
+  .chemical-devtools-empty button {
+    padding: 5px 12px;
+    border: 1px solid #3f4043;
+    border-radius: 6px;
+    background: #292a2d;
+    color: #e8eaed;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .chemical-devtools-empty button:hover {
+    background: #35363a;
   }
 </style>

@@ -74,10 +74,114 @@ export async function injectChobitsu(win, chobitsuUrl = DEFAULT_CHOBITSU_URL) {
   return win.chobitsu ?? null;
 }
 
+function findInShadow(root, selector) {
+  if (!root) return null;
+  const direct = root.querySelector?.(selector);
+  if (direct) return direct;
+  const nodes = root.querySelectorAll?.("*") ?? [];
+  for (const el of nodes) {
+    if (el.shadowRoot) {
+      const hit = findInShadow(el.shadowRoot, selector);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function mountCloseButton(devtoolsIframe, onClose) {
+  if (!devtoolsIframe || typeof onClose !== "function") return () => {};
+
+  let stopped = false;
+  let timer = null;
+  let injectedBtn = null;
+
+  const tryMount = () => {
+    if (stopped) return true;
+    let doc;
+    try {
+      doc = devtoolsIframe.contentDocument;
+    } catch {
+      return true;
+    }
+    if (!doc?.body) return false;
+
+    const dotsBtn = findInShadow(
+      doc.body,
+      'button[aria-label*="Customize and control"]',
+    );
+    if (!dotsBtn?.parentNode) return false;
+
+    const existing = dotsBtn.parentNode.querySelector("[data-chemical-close]");
+    if (existing) {
+      injectedBtn = existing;
+      return true;
+    }
+
+    const btn = doc.createElement("button");
+    btn.type = "button";
+    btn.className = "toolbar-button toolbar-item";
+    btn.setAttribute("aria-label", "Close");
+    btn.title = "Close";
+    btn.dataset.chemicalClose = "";
+    btn.style.color =
+      "var(--icon-default, var(--sys-color-on-surface-subtle, var(--color-text-secondary, currentColor)))";
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = doc.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", "0 0 20 20");
+    svg.setAttribute("width", "20");
+    svg.setAttribute("height", "20");
+    svg.style.cssText = "display:block;fill:currentColor;pointer-events:none;";
+
+    const path = doc.createElementNS(svgNS, "path");
+    path.setAttribute(
+      "d",
+      "M6.06 15 5 13.94 8.94 10 5 6.06 6.06 5 10 8.94 13.94 5 15 6.06 11.06 10 15 13.94 13.94 15 10 11.06 6.06 15Z",
+    );
+    svg.appendChild(path);
+    btn.appendChild(svg);
+
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    });
+
+    dotsBtn.insertAdjacentElement("afterend", btn);
+    injectedBtn = btn;
+    return true;
+  };
+
+  const poll = () => {
+    clearInterval(timer);
+    let attempts = 0;
+    if (tryMount()) return;
+    timer = setInterval(() => {
+      attempts++;
+      if (tryMount() || attempts >= 60) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }, 100);
+  };
+
+  devtoolsIframe.addEventListener("load", poll);
+  poll();
+
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+    devtoolsIframe.removeEventListener("load", poll);
+    injectedBtn?.remove();
+    injectedBtn = null;
+  };
+}
+
 export function createChiiBridge({
   targetIframe,
   devtoolsIframe,
   chobitsuUrl = DEFAULT_CHOBITSU_URL,
+  onClose = null,
 }) {
   let disposed = false;
   let chobitsu = null;
@@ -139,6 +243,8 @@ export function createChiiBridge({
     void attach();
   }
 
+  const unmountClose = mountCloseButton(devtoolsIframe, onClose);
+
   window.addEventListener("message", onMessage);
   targetIframe?.addEventListener("load", onTargetLoad);
   void attach();
@@ -149,6 +255,7 @@ export function createChiiBridge({
       if (disposed) return;
       disposed = true;
       pending.length = 0;
+      unmountClose();
       window.removeEventListener("message", onMessage);
       targetIframe?.removeEventListener("load", onTargetLoad);
       try {
