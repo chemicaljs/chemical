@@ -7,6 +7,7 @@ import type { ExtensionState } from "./registry";
 import type { ExtensionsEngine } from "./engine";
 import { toRealm } from "./realm";
 import { isExtensionHost } from "./urls";
+import { isChromeWebStore, spoofChromeHeaders } from "./webstore";
 
 type RawHeaders = [string, string][];
 
@@ -207,6 +208,9 @@ export async function onFetchRequest(
   const initiator = safeUrl(ctx.parsed.clientUrl);
   // Requests made by extensions are invisible to other extensions' DNR/webRequest.
   if (initiator && isExtensionHost(initiator.hostname)) return;
+
+  // The Chrome Web Store only offers installs to browsers it thinks are Chrome.
+  if (isChromeWebStore(url)) props.init.headers = spoofChromeHeaders(props.init.headers ?? []);
 
   const dnrActive = s.hasDnrRules();
   const wrActive = hasWebRequestListeners(s);

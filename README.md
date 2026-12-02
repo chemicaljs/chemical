@@ -33,6 +33,15 @@ await extensions.uninstallExtension(extId);
 extensions.onChange(() => rerenderExtensionList());
 ```
 
+Frames also present themselves to the Chrome Web Store as Chrome. When a frame
+loads `https://chromewebstore.google.com` (or the legacy `chrome.google.com/webstore`
+pages), Chemical overrides the `User-Agent` and client-hint headers and patches
+`navigator` to match desktop Chrome, so the store shows its normal install UI
+instead of telling you to switch browsers. The store's privileged
+`chrome.webstorePrivate` and `chrome.management` APIs are bridged to the extension
+engine, so "Add to Chrome" downloads the CRX from the Web Store and installs it
+locally.
+
 Per-frame control and host wiring are available without the `<Chemical>` `extensions` prop:
 
 ```js

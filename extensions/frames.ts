@@ -5,6 +5,7 @@ import { randomId, realmError } from "./realm";
 import type { ContextKind, ExtensionContext, FrameRecord } from "./registry";
 import type { ExtensionsEngine } from "./engine";
 import { extensionUrl, parseExtensionUrl, resolvePackagePath } from "./urls";
+import { installChromeWebStoreApi, isChromeWebStore, spoofChromeNavigator } from "./webstore";
 
 export type FrameKind = "tab" | "popup" | "background" | "offscreen" | "sidepanel" | "auth";
 
@@ -348,6 +349,11 @@ export function onInitPre(s: ExtensionsEngine, info: FramePluginInfo, init: Init
   const win = init.window;
   const isTop = init.isTopLevel;
   const url = String(init.client.url);
+  // Make the Chrome Web Store believe it is running inside Chrome.
+  if (isChromeWebStore(url)) {
+    spoofChromeNavigator(win);
+    installChromeWebStoreApi(s, win, url);
+  }
   const tabId = frameTabId(info);
   const { frameId, parentFrameId } = frameIds(s, tabId, win, isTop);
   const documentId = randomId(32);

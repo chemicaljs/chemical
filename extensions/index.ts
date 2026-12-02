@@ -10,6 +10,7 @@ export { findMatchingCommand, triggerCommand, shortcutMatches, type MatchedComma
 export { matchPattern, urlMatchesPatterns } from "./matchPatterns";
 export { extensionOrigin, extensionUrl, parseExtensionUrl, displayExtensionUrl, normalizeExtensionUrl } from "./urls";
 export { BLOCKED_HEADER } from "./network";
+export { isChromeWebStore, chromeUserAgent } from "./webstore";
 export type { InstalledExtensionSummary } from "./extensions";
 export type { ContextInfo } from "./api/contextMenus";
 export type {

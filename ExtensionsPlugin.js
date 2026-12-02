@@ -18,6 +18,8 @@ export {
   displayExtensionUrl,
   normalizeExtensionUrl,
   BLOCKED_HEADER,
+  isChromeWebStore,
+  chromeUserAgent,
 } from "./extensions/index.ts";
 
 function titleOf(element) {
