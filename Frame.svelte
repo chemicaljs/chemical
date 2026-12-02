@@ -48,6 +48,26 @@
     return chemical?.extensions ?? null;
   }
 
+  function toDisplayUrl(rawUrl) {
+    if (!rawUrl) return "";
+    const str = String(rawUrl);
+    return getExtensionManager()?.toDisplayUrl?.(str) ?? str;
+  }
+
+  function toFrameUrl(rawUrl) {
+    if (!rawUrl) return "";
+    const str = String(rawUrl);
+    return getExtensionManager()?.toProxyUrl?.(str) ?? str;
+  }
+
+  function isExtensionUrl(rawUrl) {
+    if (!rawUrl) return false;
+    const str = String(rawUrl).trim();
+    const manager = getExtensionManager();
+    if (manager?.isExtensionUrl) return manager.isExtensionUrl(str);
+    return /^(?:extension|chrome-extension|moz-extension):\/\//i.test(str);
+  }
+
   function syncExtensionMeta(changes) {
     const manager = getExtensionManager();
     if (!manager) return;
@@ -196,7 +216,14 @@
     const internal = matchInternalUrl(raw);
     if (internal) return internal.url;
 
-    if (/^(?:https?|chrome-extension|moz-extension):\/\//i.test(raw)) {
+    const extManager = getExtensionManager();
+    if (extManager?.isExtensionUrl?.(raw)) {
+      return extManager.toDisplayUrl(raw);
+    }
+
+    if (
+      /^(?:https?|extension|chrome-extension|moz-extension):\/\//i.test(raw)
+    ) {
       return raw;
     }
 
@@ -288,28 +315,30 @@
     const raw = String(url ?? "").trim();
     if (!raw || raw === "about:blank" || /^javascript:/i.test(raw)) return "";
     if (matchInternalUrl(raw)) return "";
-    if (/^(?:chrome-extension|moz-extension):\/\//i.test(raw)) return raw;
+    if (isExtensionUrl(raw)) return toDisplayUrl(raw);
 
     if (
       raw.startsWith(location.origin) ||
       (activeFrame?.prefix && raw.startsWith(activeFrame.prefix))
     ) {
-      return unrewriteProxyUrl(
+      const unrewritten = unrewriteProxyUrl(
         new URL(raw, location.origin).href,
         client,
         activeFrame,
       );
+      return unrewritten ? toDisplayUrl(unrewritten) : "";
     }
 
     try {
-      const safeBase = base && !isSameOrigin(String(base)) ? String(base) : "";
+      const proxyBase = base ? toFrameUrl(String(base)) : "";
+      const safeBase = proxyBase && !isSameOrigin(proxyBase) ? proxyBase : "";
       const candidate = safeBase
         ? new URL(raw, safeBase).href
         : new URL(raw).href;
-      if (isSameOrigin(candidate)) {
-        return unrewriteProxyUrl(candidate, client, activeFrame);
-      }
-      return candidate;
+      const resolved = isSameOrigin(candidate)
+        ? unrewriteProxyUrl(candidate, client, activeFrame)
+        : candidate;
+      return resolved ? toDisplayUrl(resolved) : "";
     } catch {
       return "";
     }
@@ -462,6 +491,23 @@
     syncTitle(iframe?.contentDocument?.title);
     if (!targetUrl || isSameOrigin(targetUrl)) return;
 
+    if (isExtensionUrl(targetUrl)) {
+      let icon = "";
+      try {
+        const href =
+          iframe?.contentDocument?.querySelector('link[rel~="icon"]')?.href ||
+          "";
+        if (href.startsWith("data:")) icon = href;
+      } catch {}
+      if (!icon) {
+        icon = getExtensionManager()?.getExtensionIcon?.(targetUrl) || "";
+      }
+      if (currentUrl === targetUrl && icon) {
+        setFrameFavicon(icon);
+      }
+      return;
+    }
+
     let icon = "";
     try {
       const link = iframe?.contentDocument?.querySelector('link[rel~="icon"]');
@@ -542,7 +588,7 @@
     rawUrl,
     { internal = false, recordHistory = true } = {},
   ) {
-    const url = rawUrl ? String(rawUrl) : "";
+    const url = rawUrl ? toDisplayUrl(rawUrl) : "";
     if (url && isSameOrigin(url)) return;
 
     const fromHistory = pendingHistoryNav;
@@ -565,7 +611,10 @@
     let originChanged = !url || internal;
     if (!originChanged) {
       try {
-        originChanged = new URL(currentUrl).origin !== new URL(url).origin;
+        const prev = new URL(currentUrl);
+        const next = new URL(url);
+        originChanged =
+          prev.protocol !== next.protocol || prev.host !== next.host;
       } catch {
         originChanged = true;
       }
@@ -582,15 +631,16 @@
     }
 
     syncExtensionMeta({
-      url,
+      url: url ? toFrameUrl(url) : "",
       status: internal || !url ? "complete" : "loading",
     });
 
-    if (!fromHistory && recordHistory) {
+    const shouldRecord = recordHistory && !isExtensionUrl(url);
+    if (!fromHistory && shouldRecord) {
       recordVisit(url, originChanged ? "" : currentFavicon);
     }
 
-    onchange?.(url, { fromHistory, internal, recordHistory });
+    onchange?.(url, { fromHistory, internal, recordHistory: shouldRecord });
     if (!internal) syncMeta();
   }
 
@@ -650,8 +700,8 @@
 
     const matched = matchInternalUrl(raw);
     if (matched) return matched.url;
-    if (/^(?:https?|chrome-extension|moz-extension):\/\//i.test(raw))
-      return raw;
+    if (isExtensionUrl(raw)) return toDisplayUrl(raw);
+    if (/^https?:\/\//i.test(raw)) return raw;
 
     if (raw.startsWith("/")) {
       return `${match.scheme}://${raw.replace(/^\/+/, "")}`;
@@ -818,7 +868,7 @@
     }
 
     if (frame) {
-      frame.go(finalUrl);
+      frame.go(toFrameUrl(finalUrl));
     } else {
       pendingGo = finalUrl;
     }
@@ -870,14 +920,16 @@
       if (linkhandler) {
         plugins.push(
           new chemical.plugins.EventHandlerPlugin(),
-          new chemical.plugins.LinkHandlerPlugin((url) => linkhandler?.(url)),
+          new chemical.plugins.LinkHandlerPlugin((url) =>
+            linkhandler?.(toDisplayUrl(url)),
+          ),
         );
       }
 
       if (catchlinks) {
         plugins.push(
           new chemical.plugins.CatchEscapedLinksPlugin((url) =>
-            catchlinks?.(url),
+            catchlinks?.(toDisplayUrl(url)),
           ),
         );
       }
@@ -910,7 +962,7 @@
     if (pendingGo) {
       const next = pendingGo;
       pendingGo = null;
-      created.go(next);
+      created.go(toFrameUrl(next));
     }
 
     return () => {
@@ -984,7 +1036,8 @@
       const a = new URL(currentUrl);
       const b = new URL(finalUrl);
       sameDoc =
-        a.origin === b.origin &&
+        a.protocol === b.protocol &&
+        a.host === b.host &&
         a.pathname === b.pathname &&
         a.search === b.search &&
         a.hash !== b.hash;

@@ -26,6 +26,7 @@
     Tabs,
     TabTitle,
   } from "chemicaljs/tabs";
+  import { WebStorePlugin } from "chemicaljs/WebStorePlugin";
   import About from "./About.svelte";
 
   const aboutIcon =
@@ -50,7 +51,12 @@
   let orientation = $state("horizontal");
 </script>
 
-<Chemical bind:this={chemical} bind:ready plugins={[internalUrls]} extensions />
+<Chemical
+  bind:this={chemical}
+  bind:ready
+  plugins={[internalUrls, WebStorePlugin]}
+  extensions
+/>
 
 <div class="browser" data-orientation={orientation}>
   <Tabs bind:this={tabs} {chemical} {ready} persist>

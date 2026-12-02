@@ -247,6 +247,9 @@
   const pluginApi = {
     plugins,
     createPlugin,
+    get extensions() {
+      return extensionsPlugin;
+    },
     fetch: (...args) => fetch(...args),
     createDataURL: (...args) => createDataURL(...args),
   };
@@ -329,11 +332,15 @@
             frameActions,
           )
         : null;
-    if (extensionFrame) rest.push(extensionFrame.plugin);
+
+    const framePlugins = [];
+    if (eventHandler) framePlugins.push(eventHandler);
+    if (extensionFrame) framePlugins.push(extensionFrame.plugin);
+    framePlugins.push(...rest);
 
     const created = controller.createFrame(iframe, {
       ...frameOptions,
-      plugins: eventHandler ? [eventHandler, ...rest] : rest,
+      plugins: framePlugins,
     });
 
     if (extensionFrame) {

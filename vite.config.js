@@ -30,6 +30,7 @@ export default defineConfig({
         __dirname,
         "ExtensionsPlugin.js",
       ),
+      "chemicaljs/WebStorePlugin": path.resolve(__dirname, "WebStorePlugin.js"),
       "chemicaljs/InternalUrlsPlugin": path.resolve(
         __dirname,
         "InternalUrlsPlugin.js",

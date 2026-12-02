@@ -201,8 +201,8 @@ importers:
         version: 5.59.2
     devDependencies:
       '@mercuryworkshop/wisp-js':
-        specifier: ^0.5.0
-        version: 0.5.3
+        specifier: ^0.5.4
+        version: 0.5.4
       '@sveltejs/vite-plugin-svelte':
         specifier: ^7.3.1
         version: 7.3.2(svelte@5.59.2)(vite@8.4.0(esbuild@0.28.2))
@@ -434,8 +434,8 @@ packages:
     resolution: {integrity: sha512-104LwiXiuhti/e32gmv0Da0u0yuLFDHX8JawCzleTPWJ5t5qTX4EYi4E7/ucbjBPN9wwVPWHE5g5yGqzl/NzQA==}
     hasBin: true
 
-  '@mercuryworkshop/wisp-js@0.5.3':
-    resolution: {integrity: sha512-kEvnBt57x0g39HPatsYWXXboDYx79/eQxuGD2Ym9c5+LFGbKZa2Hbv6neBhwhlS23u73Y6ZTFqb2VVJNUoejGg==}
+  '@mercuryworkshop/wisp-js@0.5.4':
+    resolution: {integrity: sha512-3pBWmg2L0oMXlwPXZOwzXWhYZjwLo+TOPL8Prv50n5fqdSFQOjWvYCapIInXSjZkJc6L6eO9/PJYMFe1DmwNfg==}
     hasBin: true
 
   '@oxc-project/types@0.160.0':
@@ -1383,6 +1383,18 @@ packages:
       utf-8-validate:
         optional: true
 
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   yallist@5.0.0:
     resolution: {integrity: sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==}
     engines: {node: '>=18'}
@@ -1547,12 +1559,12 @@ snapshots:
     transitivePeerDependencies:
       - utf-8-validate
 
-  '@mercuryworkshop/wisp-js@0.5.3':
+  '@mercuryworkshop/wisp-js@0.5.4':
     dependencies:
       bufferutil: 4.2.0
       commander: 15.1.0
       ipaddr.js: 2.5.0
-      ws: 8.23.0(bufferutil@4.2.0)
+      ws: 8.23.1(bufferutil@4.2.0)
     transitivePeerDependencies:
       - utf-8-validate
 
@@ -2383,6 +2395,10 @@ snapshots:
   wrappy@1.0.2: {}
 
   ws@8.23.0(bufferutil@4.2.0):
+    optionalDependencies:
+      bufferutil: 4.2.0
+
+  ws@8.23.1(bufferutil@4.2.0):
     optionalDependencies:
       bufferutil: 4.2.0
 

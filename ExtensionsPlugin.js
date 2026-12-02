@@ -1,6 +1,9 @@
 import {
   EXTENSIONS_PLUGIN_NAME,
   ExtensionsEngine,
+  extensionUrl,
+  normalizeExtensionUrl,
+  parseExtensionUrl,
 } from "./extensions/index.ts";
 
 export {
@@ -28,6 +31,13 @@ const POPUP_MIN_WIDTH = 160;
 const POPUP_MIN_HEIGHT = 60;
 const POPUP_MAX_WIDTH = 800;
 const POPUP_MAX_HEIGHT = 600;
+
+function normalizeScheme(scheme = "extension") {
+  return String(scheme)
+    .trim()
+    .replace(/:\/?\/?$/, "")
+    .toLowerCase();
+}
 
 function titleOf(element) {
   try {
@@ -251,6 +261,7 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     const {
       host = {},
       controller = null,
+      scheme = "extension",
       onNavigate = null,
       onCreateTab = null,
       onCloseTab = null,
@@ -287,6 +298,7 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     });
     self = this;
 
+    this.scheme = normalizeScheme(scheme);
     this.controller = controller;
     this.userHost = host;
     this.onNavigate = onNavigate;
@@ -311,6 +323,82 @@ export class ExtensionsPlugin extends ExtensionsEngine {
   attachController(controller) {
     super.attachController(controller);
     return this;
+  }
+
+  parseUrl(rawUrl) {
+    if (!rawUrl) return null;
+    const str = String(rawUrl).trim();
+    const customPrefix = `${this.scheme}://`;
+
+    if (str.toLowerCase().startsWith(customPrefix)) {
+      try {
+        const u = new URL(str);
+        const extId = u.hostname.toLowerCase();
+        if (!extId) return null;
+        return {
+          extId,
+          path: u.pathname.replace(/^\/+/, ""),
+          search: u.search,
+          hash: u.hash,
+        };
+      } catch {
+        return null;
+      }
+    }
+
+    const parsed = parseExtensionUrl(str);
+    if (!parsed) return null;
+    return {
+      extId: parsed.extId,
+      path: String(parsed.path ?? "").replace(/^\/+/, ""),
+      search: parsed.search ?? "",
+      hash: parsed.hash ?? "",
+    };
+  }
+
+  isExtensionUrl(rawUrl) {
+    return Boolean(this.parseUrl(rawUrl));
+  }
+
+  toDisplayUrl(rawUrl) {
+    if (!rawUrl) return "";
+    const str = String(rawUrl).trim();
+    const parsed = this.parseUrl(str);
+    if (!parsed) return str;
+    return `${this.scheme}://${parsed.extId}/${parsed.path}${parsed.search}${parsed.hash}`;
+  }
+
+  toProxyUrl(rawUrl) {
+    if (!rawUrl) return "";
+    const str = String(rawUrl).trim();
+    const parsed = this.parseUrl(str);
+    if (!parsed) return normalizeExtensionUrl(str);
+    return `${extensionUrl(parsed.extId, parsed.path)}${parsed.search}${parsed.hash}`;
+  }
+
+  displayUrl(url) {
+    return this.toDisplayUrl(url);
+  }
+
+  resolveUrl(url) {
+    return this.toProxyUrl(url);
+  }
+
+  getExtensionIcon(rawUrl) {
+    const parsed = this.parseUrl(rawUrl);
+    if (!parsed) return "";
+    const match = super
+      .getInstalledExtensions(this.activeTabId ?? null)
+      .find((ext) => ext.id === parsed.extId);
+    return match?.iconUrl || "";
+  }
+
+  getInstalledExtensions(tabId = this.activeTabId) {
+    return super.getInstalledExtensions(tabId ?? null).map((ext) => ({
+      ...ext,
+      optionsUrl: ext.optionsUrl ? this.toDisplayUrl(ext.optionsUrl) : null,
+      popupUrl: ext.popupUrl ? this.toDisplayUrl(ext.popupUrl) : null,
+    }));
   }
 
   getPopupPage(extId, tabId = this.activeTabId) {
@@ -352,6 +440,36 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     this.popupMount = typeof mountFn === "function" ? mountFn : null;
     return () => {
       if (this.popupMount === mountFn) this.popupMount = null;
+    };
+  }
+
+  bindPopupWindowClose(iframe, extId) {
+    const closePopup = () => this.closePopup(extId);
+    const patch = () => {
+      try {
+        const win = iframe.contentWindow;
+        if (!win) return;
+        for (const target of [win, win.Window?.prototype]) {
+          if (!target) continue;
+          try {
+            Object.defineProperty(target, "close", {
+              value: closePopup,
+              configurable: true,
+              writable: true,
+            });
+          } catch {
+            try {
+              target.close = closePopup;
+            } catch {}
+          }
+        }
+      } catch {}
+    };
+
+    iframe.addEventListener("load", patch);
+    patch();
+    return () => {
+      iframe.removeEventListener("load", patch);
     };
   }
 
@@ -519,11 +637,16 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     if (customMount) {
       const iframe = document.createElement("iframe");
       iframe.style.cssText = "width:100%;height:100%;border:0;display:block;";
-      const cleanup = customMount(iframe, extId, options) ?? null;
+      const mountCleanup = customMount(iframe, extId, options) ?? null;
+      const unbindClose = this.bindPopupWindowClose(iframe, extId);
+      const cleanup = () => {
+        unbindClose();
+        mountCleanup?.();
+      };
       const ok = await this.mountExtensionPopup(iframe, extId, tid);
       if (!ok) {
         try {
-          cleanup?.();
+          cleanup();
         } catch {}
         iframe.remove();
         return false;
@@ -651,6 +774,7 @@ export class ExtensionsPlugin extends ExtensionsEngine {
       fixedHeight ?? POPUP_MIN_HEIGHT,
     );
 
+    const unbindClose = this.bindPopupWindowClose(iframe, extId);
     let stopObserve = null;
     let revealTimer = 0;
     let revealed = Boolean(fixedWidth && fixedHeight);
@@ -711,6 +835,7 @@ export class ExtensionsPlugin extends ExtensionsEngine {
 
     const cleanup = () => {
       clearTimeout(revealTimer);
+      unbindClose();
       stopObserve?.();
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKey, true);
@@ -827,13 +952,15 @@ export class ExtensionsPlugin extends ExtensionsEngine {
   setActiveTab(tabId) {
     const id = this.resolveTabId(tabId);
     if (id === null || this.activeTabId === id) return;
-    if (this.activeTabId !== null) {
+    const hadActive = this.activeTabId !== null;
+    if (hadActive) {
       const prev = this.tabs.get(this.activeTabId);
       if (prev) prev.active = false;
     }
     this.activeTabId = id;
     const tab = this.tabs.get(id);
     if (tab) tab.active = true;
+    if (hadActive && this.popups.size) this.closeAllPopups();
     this.notifyTabActivated(id, tab?.windowId ?? 1);
   }
 
@@ -867,8 +994,12 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     if (id === null) return;
     const tab = this.tabs.get(id);
     if (!tab) return;
-    Object.assign(tab, changes);
-    this.notifyTabUpdated(id, changes);
+    const normalized =
+      typeof changes.url === "string" && changes.url
+        ? { ...changes, url: this.toProxyUrl(changes.url) }
+        : changes;
+    Object.assign(tab, normalized);
+    this.notifyTabUpdated(id, normalized);
   }
 
   resolveTabId(tabId) {
@@ -938,33 +1069,40 @@ export class ExtensionsPlugin extends ExtensionsEngine {
   }
 
   navigateTab(tabId, url) {
+    const displayUrl = this.toDisplayUrl(url);
+    const proxyUrl = this.toProxyUrl(url);
     if (this.tabsAdapter?.navigateTab) {
-      this.tabsAdapter.navigateTab(this.chemicalIdFor(tabId), url);
+      this.tabsAdapter.navigateTab(this.chemicalIdFor(tabId), displayUrl);
       return;
     }
-    if (this.onNavigate) return this.onNavigate(tabId, url);
-    if (tabId === null) return this.createTab(url, { active: true });
+    if (this.onNavigate) return this.onNavigate(tabId, displayUrl);
+    if (tabId === null) return this.createTab(displayUrl, { active: true });
     const tab = this.tabs.get(tabId);
     if (tab?.actions?.go) {
-      tab.actions.go(url);
+      tab.actions.go(displayUrl);
       return;
     }
     const frame = tab?.element?.[Symbol.for("controller frame handle")];
     try {
       const frames = this.controller?.frames ?? [];
       const match = frames.find((f) => f.element === tab?.element) ?? frame;
-      if (match?.go) return match.go(url);
+      if (match?.go) return match.go(proxyUrl);
     } catch {}
     try {
       if (tab?.element?.contentWindow) {
-        tab.element.contentWindow.location.href = url;
+        tab.element.contentWindow.location.href = proxyUrl;
       }
     } catch {}
   }
 
   async createTab(url, options = {}) {
+    if ((options.active ?? true) && this.popups.size) {
+      this.closeAllPopups();
+    }
+    const displayUrl = this.toDisplayUrl(url);
+    const proxyUrl = this.toProxyUrl(url);
     if (this.tabsAdapter?.createTab) {
-      const result = await this.tabsAdapter.createTab(url, options);
+      const result = await this.tabsAdapter.createTab(displayUrl, options);
       if (typeof result === "number") return result;
       if (typeof result === "string" && result) {
         let id = this.chemicalTabIds.get(result);
@@ -976,12 +1114,12 @@ export class ExtensionsPlugin extends ExtensionsEngine {
             windowId: 1,
             kind: "tab",
             element: null,
-            url: String(url ?? ""),
+            url: proxyUrl,
             title: "",
             favIconUrl: "",
             active: Boolean(options.active ?? true),
             pinned: Boolean(options.pinned ?? false),
-            status: url ? "loading" : "complete",
+            status: proxyUrl ? "loading" : "complete",
             actions: null,
             chemicalTabId: result,
           });
@@ -993,7 +1131,7 @@ export class ExtensionsPlugin extends ExtensionsEngine {
       return null;
     }
     if (this.onCreateTab) {
-      const id = await this.onCreateTab(url, options);
+      const id = await this.onCreateTab(displayUrl, options);
       if (id !== null && id !== undefined) return id;
     }
     return null;
@@ -1022,6 +1160,7 @@ export class ExtensionsPlugin extends ExtensionsEngine {
   }
 
   activateTab(tabId) {
+    if (this.popups.size) this.closeAllPopups();
     if (this.tabsAdapter?.activateTab) {
       return this.tabsAdapter.activateTab(this.chemicalIdFor(tabId));
     }
