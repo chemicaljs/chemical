@@ -1,4 +1,35 @@
-function getAnchorRect(anchor) {
+<script>
+  import { flushSync, getContext } from "svelte";
+
+  let {
+    width = undefined,
+    height = undefined,
+    minWidth = 160,
+    minHeight = 60,
+    maxWidth = 800,
+    maxHeight = 600,
+    gap = 8,
+    positioned = true,
+    header = undefined,
+    footer = undefined,
+    ...restProps
+  } = $props();
+
+  const ctx = getContext("chemical:extensions");
+
+  let active = $state(null);
+  let popupEl = $state();
+  let bodyEl = $state();
+
+  function getChromeSize() {
+    if (!popupEl || !bodyEl) return { w: 0, h: 0 };
+    return {
+      w: Math.max(0, popupEl.offsetWidth - bodyEl.offsetWidth),
+      h: Math.max(0, popupEl.offsetHeight - bodyEl.offsetHeight),
+    };
+  }
+
+  function getAnchorRect(anchor) {
     if (
       !anchor?.isConnected ||
       typeof anchor.getBoundingClientRect !== "function"
@@ -121,7 +152,10 @@ function getAnchorRect(anchor) {
         }
 
         const onPointerDown = (e) => {
-          if (popupEl?.contains(e.target) || anchor?.contains?.(e.target)) {
+          if (
+            popupEl?.contains(e.target) ||
+            (anchor?.isConnected && anchor.contains?.(e.target))
+          ) {
             return;
           }
           ctx.closePopup(ext.id);
