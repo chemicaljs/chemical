@@ -1,6 +1,13 @@
 <script>
   import { getContext, untrack } from "svelte";
   import blacklistText from "./blacklist.txt?raw";
+  import {
+    ChiiPlugin,
+    createChiiBridge,
+    DEFAULT_CHII_URL,
+    DEFAULT_CHOBITSU_URL,
+    getChiiFrontendUrl,
+  } from "./ChiiPlugin.js";
 
   const MAX_HISTORY = 500;
 
@@ -18,10 +25,16 @@
     linkhandler = undefined,
     catchlinks = undefined,
     adblock = undefined,
+    extensions = undefined,
+    devtools = $bindable(false),
+    devtoolsWidth = $bindable(555),
+    chiiUrl = DEFAULT_CHII_URL,
+    chobitsuUrl = DEFAULT_CHOBITSU_URL,
     persist = false,
     trackHistory = true,
     initialHistory = undefined,
     initialHistoryIndex = undefined,
+    chemicalTabId = undefined,
     plugins: userPlugins = [],
     onpointerdown = undefined,
     onkeydown = undefined,
@@ -38,6 +51,39 @@
     } catch {
       return false;
     }
+  }
+
+  function getExtensionManager() {
+    if (extensions === false) return null;
+    if (extensions?.createFramePlugin) return extensions;
+    return chemical?.extensions ?? null;
+  }
+
+  function toDisplayUrl(rawUrl) {
+    if (!rawUrl) return "";
+    const str = String(rawUrl);
+    return getExtensionManager()?.toDisplayUrl?.(str) ?? str;
+  }
+
+  function toFrameUrl(rawUrl) {
+    if (!rawUrl) return "";
+    const str = String(rawUrl);
+    return getExtensionManager()?.toProxyUrl?.(str) ?? str;
+  }
+
+  function isExtensionUrl(rawUrl) {
+    if (!rawUrl) return false;
+    const str = String(rawUrl).trim();
+    const manager = getExtensionManager();
+    if (manager?.isExtensionUrl) return manager.isExtensionUrl(str);
+    return /^(?:extension|chrome-extension|moz-extension):\/\//i.test(str);
+  }
+
+  function syncExtensionMeta(changes) {
+    const manager = getExtensionManager();
+    if (!manager) return;
+    if (frameRef) manager.updateFrame?.(frameRef, changes);
+    else if (chemicalTabId) manager.updateFrame?.(chemicalTabId, changes);
   }
 
   function getInternalPlugins() {
@@ -103,39 +149,46 @@
     }
   }
 
-  const hasInitialHistory =
-    Array.isArray(initialHistory) && initialHistory.length > 0;
+  const hasInitialHistory = untrack(
+    () => Array.isArray(initialHistory) && initialHistory.length > 0,
+  );
   let navHistory = $state(
-    hasInitialHistory ? [...initialHistory] : src ? [] : [""],
+    untrack(() => (hasInitialHistory ? [...initialHistory] : src ? [] : [""])),
   );
   let navIndex = $state(
-    hasInitialHistory
-      ? Math.max(
-          0,
-          Math.min(
-            initialHistory.length - 1,
-            typeof initialHistoryIndex === "number"
-              ? initialHistoryIndex
-              : initialHistory.length - 1,
-          ),
-        )
-      : src
-        ? -1
-        : 0,
+    untrack(() =>
+      hasInitialHistory
+        ? Math.max(
+            0,
+            Math.min(
+              initialHistory.length - 1,
+              typeof initialHistoryIndex === "number"
+                ? initialHistoryIndex
+                : initialHistory.length - 1,
+            ),
+          )
+        : src
+          ? -1
+          : 0,
+    ),
   );
   let history = $state(loadHistory());
   let storageKey = $derived(getStorageKey());
 
   let frame = $state.raw();
+  let frameWrap = $state();
   let frameRef = $state();
   let internalEl = $state();
   let internalFrameRef = $state();
+  let devtoolsIframe = $state();
+  let devtoolsSession = $state(0);
+  let devtoolsDragging = $state(false);
   let activeInternal = $state.raw(null);
   let internalRenderKey = $state(0);
   let resetKey = $state(0);
   let loadedSrc;
   let pendingGo = null;
-  let pendingHistoryNav = hasInitialHistory && Boolean(src);
+  let pendingHistoryNav = untrack(() => hasInitialHistory && Boolean(src));
   let historyNavSeen = false;
   let historyNavSettled = false;
   let currentUrl = "";
@@ -143,6 +196,53 @@
   let currentFavicon = "";
   let currentEntryId = null;
   let headObserver = null;
+
+  let chiiSrc = $derived(getChiiFrontendUrl(chiiUrl));
+  let inspectableIframe = $derived(
+    activeInternal
+      ? activeInternal.route.component || activeInternal.route.snippet
+        ? null
+        : internalFrameRef
+      : frameRef,
+  );
+
+  $effect(() => {
+    if (!devtools || !devtoolsIframe || !inspectableIframe) return;
+    void devtoolsSession;
+
+    const bridge = createChiiBridge({
+      targetIframe: inspectableIframe,
+      devtoolsIframe,
+      chobitsuUrl,
+      onClose: closeDevtools,
+    });
+
+    return () => bridge.destroy();
+  });
+
+  function startDevtoolsResize(e) {
+    e.preventDefault();
+    devtoolsDragging = true;
+    const startX = e.clientX;
+    const startWidth = devtoolsWidth;
+    const containerWidth =
+      frameWrap?.getBoundingClientRect().width || window.innerWidth;
+    const maxWidth = Math.max(240, containerWidth - 200);
+
+    const onMove = (ev) => {
+      const next = startWidth + (startX - ev.clientX);
+      devtoolsWidth = Math.max(240, Math.min(maxWidth, next));
+    };
+
+    const onUp = () => {
+      devtoolsDragging = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
 
   $effect(() => {
     if (!storageKey || typeof localStorage === "undefined") return;
@@ -178,7 +278,16 @@
     const internal = matchInternalUrl(raw);
     if (internal) return internal.url;
 
-    if (/^https?:\/\//i.test(raw)) return raw;
+    const extManager = getExtensionManager();
+    if (extManager?.isExtensionUrl?.(raw)) {
+      return extManager.toDisplayUrl(raw);
+    }
+
+    if (
+      /^(?:https?|extension|chrome-extension|moz-extension):\/\//i.test(raw)
+    ) {
+      return raw;
+    }
 
     const { autoHttps: https = false, searchEngine: engine } = options;
     if (https && raw.includes(".") && !raw.includes(" ")) {
@@ -268,27 +377,30 @@
     const raw = String(url ?? "").trim();
     if (!raw || raw === "about:blank" || /^javascript:/i.test(raw)) return "";
     if (matchInternalUrl(raw)) return "";
+    if (isExtensionUrl(raw)) return toDisplayUrl(raw);
 
     if (
       raw.startsWith(location.origin) ||
       (activeFrame?.prefix && raw.startsWith(activeFrame.prefix))
     ) {
-      return unrewriteProxyUrl(
+      const unrewritten = unrewriteProxyUrl(
         new URL(raw, location.origin).href,
         client,
         activeFrame,
       );
+      return unrewritten ? toDisplayUrl(unrewritten) : "";
     }
 
     try {
-      const safeBase = base && !isSameOrigin(String(base)) ? String(base) : "";
+      const proxyBase = base ? toFrameUrl(String(base)) : "";
+      const safeBase = proxyBase && !isSameOrigin(proxyBase) ? proxyBase : "";
       const candidate = safeBase
         ? new URL(raw, safeBase).href
         : new URL(raw).href;
-      if (isSameOrigin(candidate)) {
-        return unrewriteProxyUrl(candidate, client, activeFrame);
-      }
-      return candidate;
+      const resolved = isSameOrigin(candidate)
+        ? unrewriteProxyUrl(candidate, client, activeFrame)
+        : candidate;
+      return resolved ? toDisplayUrl(resolved) : "";
     } catch {
       return "";
     }
@@ -416,6 +528,7 @@
     if (currentTitle !== title) {
       currentTitle = title;
       ontitle?.(title);
+      syncExtensionMeta({ title });
     }
     patchVisit({ title });
   }
@@ -425,6 +538,7 @@
     if (currentFavicon !== next) {
       currentFavicon = next;
       onfavicon?.(next);
+      syncExtensionMeta({ favIconUrl: next });
     }
     if (next) patchVisit({ favicon: next });
   }
@@ -438,6 +552,23 @@
     const targetUrl = currentUrl;
     syncTitle(iframe?.contentDocument?.title);
     if (!targetUrl || isSameOrigin(targetUrl)) return;
+
+    if (isExtensionUrl(targetUrl)) {
+      let icon = "";
+      try {
+        const href =
+          iframe?.contentDocument?.querySelector('link[rel~="icon"]')?.href ||
+          "";
+        if (href.startsWith("data:")) icon = href;
+      } catch {}
+      if (!icon) {
+        icon = getExtensionManager()?.getExtensionIcon?.(targetUrl) || "";
+      }
+      if (currentUrl === targetUrl && icon) {
+        setFrameFavicon(icon);
+      }
+      return;
+    }
 
     let icon = "";
     try {
@@ -470,6 +601,7 @@
     if (currentUrl === targetUrl) {
       currentFavicon = icon;
       onfavicon?.(icon);
+      syncExtensionMeta({ favIconUrl: icon });
       if (icon) patchVisit({ favicon: icon });
     }
   }
@@ -518,7 +650,7 @@
     rawUrl,
     { internal = false, recordHistory = true } = {},
   ) {
-    const url = rawUrl ? String(rawUrl) : "";
+    const url = rawUrl ? toDisplayUrl(rawUrl) : "";
     if (url && isSameOrigin(url)) return;
 
     const fromHistory = pendingHistoryNav;
@@ -541,7 +673,10 @@
     let originChanged = !url || internal;
     if (!originChanged) {
       try {
-        originChanged = new URL(currentUrl).origin !== new URL(url).origin;
+        const prev = new URL(currentUrl);
+        const next = new URL(url);
+        originChanged =
+          prev.protocol !== next.protocol || prev.host !== next.host;
       } catch {
         originChanged = true;
       }
@@ -557,11 +692,17 @@
       ontitle?.("");
     }
 
-    if (!fromHistory && recordHistory) {
+    syncExtensionMeta({
+      url: url ? toFrameUrl(url) : "",
+      status: internal || !url ? "complete" : "loading",
+    });
+
+    const shouldRecord = recordHistory && !isExtensionUrl(url);
+    if (!fromHistory && shouldRecord) {
       recordVisit(url, originChanged ? "" : currentFavicon);
     }
 
-    onchange?.(url, { fromHistory, internal, recordHistory });
+    onchange?.(url, { fromHistory, internal, recordHistory: shouldRecord });
     if (!internal) syncMeta();
   }
 
@@ -621,6 +762,7 @@
 
     const matched = matchInternalUrl(raw);
     if (matched) return matched.url;
+    if (isExtensionUrl(raw)) return toDisplayUrl(raw);
     if (/^https?:\/\//i.test(raw)) return raw;
 
     if (raw.startsWith("/")) {
@@ -742,6 +884,7 @@
 
   const handlePointerDown = (e) => {
     clearPendingHistory();
+    getExtensionManager()?.closeAllPopups?.();
     onpointerdown?.(e);
   };
   const handleKeydown = (e) => {
@@ -787,7 +930,7 @@
     }
 
     if (frame) {
-      frame.go(finalUrl);
+      frame.go(toFrameUrl(finalUrl));
     } else {
       pendingGo = finalUrl;
     }
@@ -817,6 +960,13 @@
     const created = untrack(() => {
       const plugins = [
         new chemical.plugins.UrlWatcherPlugin((url) => handleUrlChange(url)),
+        new ChiiPlugin({
+          chobitsuUrl,
+          isEnabled: () => Boolean(devtools),
+          onDocumentReady: () => {
+            if (devtools) devtoolsSession++;
+          },
+        }),
         {
           name: "chemical-window-open",
           install(f, plugin) {
@@ -839,14 +989,16 @@
       if (linkhandler) {
         plugins.push(
           new chemical.plugins.EventHandlerPlugin(),
-          new chemical.plugins.LinkHandlerPlugin((url) => linkhandler?.(url)),
+          new chemical.plugins.LinkHandlerPlugin((url) =>
+            linkhandler?.(toDisplayUrl(url)),
+          ),
         );
       }
 
       if (catchlinks) {
         plugins.push(
           new chemical.plugins.CatchEscapedLinksPlugin((url) =>
-            catchlinks?.(url),
+            catchlinks?.(toDisplayUrl(url)),
           ),
         );
       }
@@ -860,7 +1012,17 @@
         plugins.push(...[userPlugins].flat().filter(Boolean));
       }
 
-      return chemical.createFrame(frameRef, { plugins });
+      return chemical.createFrame(frameRef, {
+        plugins,
+        chemicalTabId,
+        extensions,
+        frameActions: {
+          go: (url) => go(url, { autoHttps, searchEngine }),
+          reload,
+          back,
+          forward,
+        },
+      });
     });
 
     frame = created;
@@ -869,7 +1031,7 @@
     if (pendingGo) {
       const next = pendingGo;
       pendingGo = null;
-      created.go(next);
+      created.go(toFrameUrl(next));
     }
 
     return () => {
@@ -943,7 +1105,8 @@
       const a = new URL(currentUrl);
       const b = new URL(finalUrl);
       sameDoc =
-        a.origin === b.origin &&
+        a.protocol === b.protocol &&
+        a.host === b.host &&
         a.pathname === b.pathname &&
         a.search === b.search &&
         a.hash !== b.hash;
@@ -1003,80 +1166,222 @@
     return currentFavicon;
   }
 
+  export function getFrameElement() {
+    return activeInternal ? (internalEl ?? internalFrameRef) : frameRef;
+  }
+
   export function fullscreen() {
-    const target = activeInternal ? (internalEl ?? internalFrameRef) : frameRef;
-    return target?.requestFullscreen?.();
+    return getFrameElement()?.requestFullscreen?.();
+  }
+
+  export function openDevtools() {
+    devtools = true;
+  }
+
+  export function closeDevtools() {
+    devtools = false;
+  }
+
+  export function toggleDevtools() {
+    devtools = !devtools;
+    return devtools;
+  }
+
+  export function isDevtoolsOpen() {
+    return Boolean(devtools);
   }
 </script>
 
-{#if activeInternal}
-  {#key internalRenderKey}
-    {#if activeInternal.route.component}
-      {@const Component = activeInternal.route.component}
-      <div
-        bind:this={internalEl}
-        data-chemical-internal=""
-        data-internal-url={activeInternal.url}
-        onpointerdown={handlePointerDown}
-        onkeydown={handleKeydown}
-        class={className}
-        {...restProps}
-      >
-        <Component {...getInternalProps(activeInternal)} />
-      </div>
-    {:else if activeInternal.route.snippet}
-      <div
-        bind:this={internalEl}
-        data-chemical-internal=""
-        data-internal-url={activeInternal.url}
-        onpointerdown={handlePointerDown}
-        onkeydown={handleKeydown}
-        class={className}
-        {...restProps}
-      >
-        {@render activeInternal.route.snippet(
-          getInternalContext(activeInternal),
-        )}
-      </div>
+<div
+  bind:this={frameWrap}
+  data-chemical-frame=""
+  data-devtools-open={devtools || undefined}
+  data-devtools-dragging={devtoolsDragging || undefined}
+  class={className}
+>
+  <div class="chemical-frame-viewport">
+    {#if activeInternal}
+      {#key internalRenderKey}
+        {#if activeInternal.route.component}
+          {@const Component = activeInternal.route.component}
+          <div
+            bind:this={internalEl}
+            data-chemical-internal=""
+            data-internal-url={activeInternal.url}
+            onpointerdown={handlePointerDown}
+            onkeydown={handleKeydown}
+            {...restProps}
+          >
+            <Component {...getInternalProps(activeInternal)} />
+          </div>
+        {:else if activeInternal.route.snippet}
+          <div
+            bind:this={internalEl}
+            data-chemical-internal=""
+            data-internal-url={activeInternal.url}
+            onpointerdown={handlePointerDown}
+            onkeydown={handleKeydown}
+            {...restProps}
+          >
+            {@render activeInternal.route.snippet(
+              getInternalContext(activeInternal),
+            )}
+          </div>
+        {:else}
+          <iframe
+            bind:this={internalFrameRef}
+            data-chemical-internal=""
+            data-internal-url={activeInternal.url}
+            srcdoc={getInternalHtml(activeInternal)}
+            onload={(e) => {
+              bindInternalFrame(e.currentTarget, activeInternal);
+              if (devtools) devtoolsSession++;
+              onload?.(e);
+            }}
+            {...restProps}
+          ></iframe>
+        {/if}
+      {/key}
     {:else}
-      <iframe
-        bind:this={internalFrameRef}
-        data-chemical-internal=""
-        data-internal-url={activeInternal.url}
-        srcdoc={getInternalHtml(activeInternal)}
-        onload={(e) => {
-          bindInternalFrame(e.currentTarget, activeInternal);
-          onload?.(e);
-        }}
-        class={className}
-        {...restProps}
-      ></iframe>
+      {#key resetKey}
+        <iframe
+          bind:this={frameRef}
+          onload={(e) => {
+            bindFrameEvents();
+            observeHead(e.currentTarget);
+            syncMeta(e.currentTarget);
+            syncExtensionMeta({ status: "complete" });
+            if (pendingHistoryNav) {
+              if (historyNavSeen) clearPendingHistory();
+              else historyNavSettled = true;
+            }
+            onload?.(e);
+          }}
+          {...restProps}
+        ></iframe>
+      {/key}
     {/if}
-  {/key}
-{:else}
-  {#key resetKey}
-    <iframe
-      bind:this={frameRef}
-      onload={(e) => {
-        bindFrameEvents();
-        observeHead(e.currentTarget);
-        syncMeta(e.currentTarget);
-        if (pendingHistoryNav) {
-          if (historyNavSeen) clearPendingHistory();
-          else historyNavSettled = true;
-        }
-        onload?.(e);
-      }}
-      class={className}
-      {...restProps}
-    ></iframe>
-  {/key}
-{/if}
+  </div>
+
+  {#if devtools}
+    <section
+      class="chemical-devtools"
+      style:width="{devtoolsWidth}px"
+      aria-label="DevTools"
+    >
+      <div
+        class="chemical-devtools-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        onpointerdown={startDevtoolsResize}
+      ></div>
+
+      <div class="chemical-devtools-body">
+        {#if inspectableIframe}
+          {#key devtoolsSession}
+            <iframe
+              bind:this={devtoolsIframe}
+              src={chiiSrc}
+              title="Chii DevTools"
+            ></iframe>
+          {/key}
+        {:else}
+          <div class="chemical-devtools-empty">
+            <span>DevTools is only available on web pages.</span>
+            <button type="button" onclick={closeDevtools}>Close</button>
+          </div>
+        {/if}
+      </div>
+    </section>
+  {/if}
+</div>
 
 <style>
+  :where(div[data-chemical-frame]) {
+    display: flex;
+    flex-direction: row;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .chemical-frame-viewport {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+  }
+
+  div[data-devtools-dragging] .chemical-frame-viewport,
+  div[data-devtools-dragging] .chemical-devtools-body {
+    pointer-events: none;
+  }
+
+  :where(div[data-chemical-frame] iframe) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: none;
+  }
+
   :where(div[data-chemical-internal]) {
     width: 100%;
     height: 100%;
     overflow: auto;
+  }
+
+  .chemical-devtools {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    flex-shrink: 0;
+    max-width: 65%;
+    height: 100%;
+    background: #202124;
+    border-left: 1px solid #3f4043;
+  }
+
+  .chemical-devtools-resizer {
+    width: 6px;
+    height: 100%;
+    flex-shrink: 0;
+    cursor: col-resize;
+    background: #292a2d;
+  }
+
+  .chemical-devtools-resizer:hover {
+    background: #8ab4f8;
+  }
+
+  .chemical-devtools-body {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+  }
+
+  .chemical-devtools-empty {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    color: #9aa0a6;
+    font-size: 13px;
+  }
+
+  .chemical-devtools-empty button {
+    padding: 5px 12px;
+    border: 1px solid #3f4043;
+    border-radius: 6px;
+    background: #292a2d;
+    color: #e8eaed;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .chemical-devtools-empty button:hover {
+    background: #35363a;
   }
 </style>

@@ -1,5 +1,5 @@
 <script>
-  import { setContext, tick } from "svelte";
+  import { setContext, tick, untrack } from "svelte";
   import searchEngines from "../searchEngines.js";
 
   const MAX_HISTORY = 500;
@@ -10,6 +10,7 @@
     searchEngine = searchEngines.google,
     reorderable = true,
     persist = false,
+    devtools = false,
     onchange = undefined,
     onopen = undefined,
     onclose = undefined,
@@ -161,6 +162,59 @@
   let addressBar = null;
   const frameRefs = $state({});
   const tabHistoryEntry = {};
+  let devtoolsById = $state(
+    untrack(() =>
+      Object.fromEntries(initial.list.map((t) => [t.id, Boolean(devtools)])),
+    ),
+  );
+
+  function resolveExtensionTab(tabId) {
+    return chemical?.extensions?.chemicalIdFor?.(tabId) ?? tabId;
+  }
+
+  $effect(() => {
+    const chem = chemical;
+    if (!chem?.attachTabs) return;
+    return chem.attachTabs({
+      get activeId() {
+        return activeId;
+      },
+      createTab(url, options = {}) {
+        return newTab(String(url ?? ""), {
+          active: options.active ?? true,
+          pinned: options.pinned ?? false,
+        });
+      },
+      closeTab(tabId) {
+        close(resolveExtensionTab(tabId));
+      },
+      activateTab(tabId) {
+        select(resolveExtensionTab(tabId));
+      },
+      navigateTab(tabId, url) {
+        const target =
+          tabId === null || tabId === undefined
+            ? activeId
+            : resolveExtensionTab(tabId);
+        go(String(url), { id: target });
+      },
+      reloadTab(tabId) {
+        reload(resolveExtensionTab(tabId));
+      },
+      goBack(tabId) {
+        back(resolveExtensionTab(tabId));
+      },
+      goForward(tabId) {
+        forward(resolveExtensionTab(tabId));
+      },
+    });
+  });
+
+  $effect(() => {
+    if (activeId && chemical?.extensions?.setActiveTab) {
+      chemical.extensions.setActiveTab(activeId);
+    }
+  });
 
   $effect(() => {
     if (!storageKey || typeof localStorage === "undefined") return;
@@ -280,6 +334,7 @@
     const idx = tab.pinned ? list.filter((t) => t.pinned).length : list.length;
     list = [...list.slice(0, idx), tab, ...list.slice(idx)];
     frames = [...frames, { id: tab.id, initialUrl }];
+    if (devtools) devtoolsById[tab.id] = true;
     if (active) {
       activeId = tab.id;
       if (focus) {
@@ -305,6 +360,7 @@
     );
     list = [...list.slice(0, idx + 1), tab, ...list.slice(idx + 1)];
     frames = [...frames, { id: tab.id, initialUrl: src.url }];
+    if (devtools) devtoolsById[tab.id] = true;
     activeId = tab.id;
     onopen?.({ id: tab.id });
     return tab.id;
@@ -320,6 +376,7 @@
     const rest = list.filter((t) => t.id !== id);
     const to = rest.filter((t) => t.pinned).length;
     list = [...rest.slice(0, to), tab, ...rest.slice(to)];
+    chemical?.extensions?.updateFrame?.(id, { pinned });
     onpin?.({ id, pinned });
   }
 
@@ -347,6 +404,7 @@
     for (const id of ids) {
       delete frameRefs[id];
       delete tabHistoryEntry[id];
+      delete devtoolsById[id];
       onclose?.({ id });
     }
   }
@@ -477,6 +535,29 @@
     return frameRefs[activeId]?.fullscreen();
   }
 
+  export function isDevtoolsOpen(id = activeId) {
+    return Boolean(devtoolsById[id]);
+  }
+
+  function setDevtools(id, open) {
+    if (!id || !list.some((t) => t.id === id)) return;
+    devtoolsById[id] = Boolean(open);
+  }
+
+  export function openDevtools(id = activeId) {
+    setDevtools(id, true);
+  }
+
+  export function closeDevtools(id = activeId) {
+    setDevtools(id, false);
+  }
+
+  export function toggleDevtools(id = activeId) {
+    const next = !isDevtoolsOpen(id);
+    setDevtools(id, next);
+    return next;
+  }
+
   function syncTitle(id, title) {
     const tab = list.find((t) => t.id === id);
     if (!tab) return;
@@ -569,11 +650,17 @@
     forward,
     reset,
     getTabs,
+    getActiveTab,
     getHistory,
     removeHistory,
     clearHistory,
     getTitle,
     fullscreen,
+    openDevtools,
+    closeDevtools,
+    toggleDevtools,
+    isDevtoolsOpen,
+    setDevtools,
     handleChange,
     syncTitle,
     syncFavicon,

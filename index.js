@@ -1,4 +1,5 @@
 import { bootstrap } from "@mercuryworkshop/proxy-bootstrap";
+import { build } from "esbuild";
 import express from "express";
 import fs from "node:fs";
 import http from "node:http";
@@ -6,6 +7,29 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const swPath = fileURLToPath(new URL("./sw.js", import.meta.url));
+const swRouterEntry = fileURLToPath(
+  new URL("./extensions/router/swEntry.ts", import.meta.url),
+);
+let swRouterPromise = null;
+
+function getSwRouterCode() {
+  if (!swRouterPromise) {
+    swRouterPromise = build({
+      entryPoints: [swRouterEntry],
+      bundle: true,
+      write: false,
+      format: "iife",
+      platform: "browser",
+      target: "es2022",
+    })
+      .then((result) => result.outputFiles[0].contents)
+      .catch((err) => {
+        swRouterPromise = null;
+        throw err;
+      });
+  }
+  return swRouterPromise;
+}
 
 const bootstrapConfig = {
   scramjetBundlePath: "/scramjet/scramjet.js",
@@ -16,8 +40,22 @@ const bootstrapConfig = {
 async function createProxyHandlers() {
   const { routeRequest, routeUpgrade } = await bootstrap(bootstrapConfig);
 
-  function middleware(req, res, next) {
-    if (req.url?.split("?")[0] === "/sw.js") {
+  async function middleware(req, res, next) {
+    const pathname = req.url?.split("?")[0];
+
+    if (pathname === "/chemical-extensions-sw.js") {
+      try {
+        const code = await getSwRouterCode();
+        res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+        res.end(code);
+      } catch {
+        res.statusCode = 500;
+        res.end("Chemical extension service-worker router could not be built");
+      }
+      return;
+    }
+
+    if (pathname === "/sw.js") {
       fs.readFile(swPath, (err, data) => {
         if (err) {
           res.statusCode = 404;
