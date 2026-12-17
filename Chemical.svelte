@@ -2,6 +2,7 @@
   import EpoxyTransport from "@mercuryworkshop/epoxy-transport";
   import LibcurlClient from "@mercuryworkshop/libcurl-transport";
   import { evaluate } from "mathjs";
+  import { ChiiPlugin } from "./ChiiPlugin.js";
   import { InternalUrlsPlugin } from "./InternalUrlsPlugin.js";
 
   let {
@@ -18,6 +19,7 @@
     onready = undefined,
     plugins: defaultPlugins = [],
     adblock: defaultAdblock = undefined,
+    extensions: extensionsProp = false,
   } = $props();
 
   let defaultConfig;
@@ -29,6 +31,7 @@
   let EventHandlerPlugin;
   let LinkHandlerPlugin;
   let AdblockPlugin;
+  let ExtensionsPlugin;
 
   let controller;
   let scramjetLoaded = $state(false);
@@ -36,6 +39,9 @@
   let initializing = false;
   let currentTransport = transport;
   let currentWisp = wisp;
+  let extensionsPlugin = $state(null);
+  let tabsAdapter = null;
+  let bootPromise = null;
 
   async function createTransport(kind = transport, wispUrl = wisp) {
     let instance;
@@ -50,14 +56,33 @@
     return instance;
   }
 
+  function startBoot() {
+    if (bootPromise || typeof window === "undefined") return bootPromise;
+    bootPromise = Promise.all([
+      navigator.serviceWorker
+        .register("/sw.js")
+        .then(() => navigator.serviceWorker.ready),
+      createTransport(),
+    ]);
+    return bootPromise;
+  }
+
   async function initialize() {
-    const [scramjetMod, controllerMod, utilsMod, adblockMod] =
-      await Promise.all([
-        import("@mercuryworkshop/scramjet"),
-        import("@mercuryworkshop/scramjet-controller"),
-        import("@mercuryworkshop/scramjet-utils"),
-        import("./AdblockPlugin.js"),
-      ]);
+    const [
+      [registration, initialTransport],
+      scramjetMod,
+      controllerMod,
+      utilsMod,
+      adblockMod,
+      extensionsMod,
+    ] = await Promise.all([
+      startBoot(),
+      import("@mercuryworkshop/scramjet"),
+      import("@mercuryworkshop/scramjet-controller"),
+      import("@mercuryworkshop/scramjet-utils"),
+      import("./AdblockPlugin.js"),
+      extensionsProp ? import("./ExtensionsPlugin.js") : Promise.resolve(null),
+    ]);
 
     ({ defaultConfig } = scramjetMod);
     ({ Controller } = controllerMod);
@@ -69,27 +94,68 @@
       LinkHandlerPlugin,
     } = utilsMod);
     ({ AdblockPlugin } = adblockMod);
+    if (extensionsMod) ({ ExtensionsPlugin } = extensionsMod);
 
     ManagedPlugin =
       controllerMod.ManagedPlugin ??
       utilsMod.ManagedPlugin ??
       Object.getPrototypeOf(EventHandlerPlugin);
 
-    await navigator.serviceWorker.register("/sw.js");
-    const registration = await navigator.serviceWorker.ready;
     const serviceworker =
       navigator.serviceWorker.controller ?? registration.active;
 
     controller = new Controller({
       serviceworker,
-      transport: await createTransport(),
+      transport: initialTransport,
       scramjetConfig: defaultConfig,
     });
 
     await controller.wait();
+    await setupExtensions();
     ready = true;
     onready?.();
   }
+
+  async function setupExtensions() {
+    let plugin = null;
+    if (extensionsProp?.createFramePlugin) {
+      plugin = extensionsProp;
+    } else if (extensionsProp === true && ExtensionsPlugin) {
+      plugin = new ExtensionsPlugin();
+    } else if (
+      typeof extensionsProp === "object" &&
+      extensionsProp &&
+      ExtensionsPlugin
+    ) {
+      plugin = new ExtensionsPlugin(extensionsProp);
+    }
+
+    extensionsPlugin = plugin;
+    if (plugin) {
+      plugin.attachTabs?.(tabsAdapter);
+      plugin.attachController(controller);
+      try {
+        await plugin.init();
+      } catch (err) {
+        console.error("Extension initialization error", err);
+      }
+    }
+  }
+
+  export function attachTabs(adapter) {
+    tabsAdapter = adapter ?? null;
+    extensionsPlugin?.attachTabs?.(tabsAdapter);
+    return () => {
+      if (tabsAdapter === adapter) {
+        tabsAdapter = null;
+        extensionsPlugin?.attachTabs?.(null);
+      }
+    };
+  }
+
+  $effect(() => {
+    startBoot();
+  });
 
   $effect(() => {
     if (scramjetLoaded && controllerLoaded && !initializing) {
@@ -148,6 +214,12 @@
     get InternalUrlsPlugin() {
       return InternalUrlsPlugin;
     },
+    get ExtensionsPlugin() {
+      return ExtensionsPlugin;
+    },
+    get ChiiPlugin() {
+      return ChiiPlugin;
+    },
   };
 
   export const defaults = {
@@ -157,7 +229,12 @@
     get adblock() {
       return defaultAdblock;
     },
+    get extensions() {
+      return extensionsPlugin;
+    },
   };
+
+  export { extensionsPlugin as extensions };
 
   export function createPlugin({ name, dependencies = [], install }) {
     if (!ManagedPlugin) throw new Error("Chemical is not ready yet");
@@ -174,6 +251,9 @@
   const pluginApi = {
     plugins,
     createPlugin,
+    get extensions() {
+      return extensionsPlugin;
+    },
     fetch: (...args) => fetch(...args),
     createDataURL: (...args) => createDataURL(...args),
   };
@@ -208,8 +288,15 @@
   }
 
   export function createFrame(iframe, options = {}) {
+    const {
+      chemicalTabId,
+      extensions: frameExtensions = undefined,
+      frameActions = null,
+      ...frameOptions
+    } = options;
+
     const all = [
-      ...resolvePlugins(options.plugins),
+      ...resolvePlugins(frameOptions.plugins),
       ...resolvePlugins(defaultPlugins),
     ];
 
@@ -228,10 +315,50 @@
       }
     }
 
-    return controller.createFrame(iframe, {
-      ...options,
-      plugins: eventHandler ? [eventHandler, ...rest] : rest,
+    const activeExtManager =
+      frameExtensions === false
+        ? null
+        : frameExtensions?.createFramePlugin
+          ? frameExtensions
+          : extensionsPlugin;
+
+    if (activeExtManager && activeExtManager !== extensionsPlugin) {
+      activeExtManager.attachController(controller);
+      void activeExtManager.init();
+    }
+
+    const extensionFrame =
+      activeExtManager &&
+      !rest.some((plugin) => plugin?.name === "chemical-extensions")
+        ? activeExtManager.createFramePlugin(
+            iframe,
+            chemicalTabId ?? null,
+            frameActions,
+          )
+        : null;
+
+    const framePlugins = [];
+    if (eventHandler) framePlugins.push(eventHandler);
+    if (extensionFrame) framePlugins.push(extensionFrame.plugin);
+    framePlugins.push(...rest);
+
+    const created = controller.createFrame(iframe, {
+      ...frameOptions,
+      plugins: framePlugins,
     });
+
+    if (extensionFrame) {
+      const baseDestroy = created.destroy?.bind(created);
+      created.destroy = () => {
+        try {
+          baseDestroy?.();
+        } finally {
+          extensionFrame.cleanup();
+        }
+      };
+    }
+
+    return created;
   }
 
   export function fetch(...args) {

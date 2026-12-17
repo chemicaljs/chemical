@@ -1,0 +1,23 @@
+/*
+ * Chemical's browser-extension subsystem (extensions/).
+ * Originally based on Sapphire by x8rr, carbon06 and decayed;
+ * merged into Chemical as a first-class feature.
+**/
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "resolveJsonModule": true
+  },
+  "include": ["extensions"],
+  "exclude": ["extensions/router/ExtensionsRouter.ts", "extensions/router/swEntry.ts"]
+}

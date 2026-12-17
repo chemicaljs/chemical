@@ -1,9 +1,23 @@
 <script>
   import Chemical from "chemicaljs/Chemical";
   import { InternalUrlsPlugin } from "chemicaljs/InternalUrlsPlugin";
+  import { WebStorePlugin } from "chemicaljs/WebStorePlugin";
   import {
     AddressBar,
     Autocomplete,
+    ExtensionActions,
+    ExtensionBadge,
+    ExtensionIcon,
+    ExtensionInstall,
+    ExtensionList,
+    ExtensionName,
+    ExtensionPin,
+    ExtensionPopup,
+    ExtensionRemove,
+    Extensions,
+    ExtensionsMenu,
+    ExtensionsTrigger,
+    ExtensionToggle,
     NewTab,
     Tab,
     TabBar,
@@ -13,18 +27,21 @@
     Tabs,
     TabTitle,
   } from "chemicaljs/tabs";
-
-  let chemical = $state();
-  let ready = $state(false);
-  let tabs = $state();
-  let orientation = $state("horizontal");
-
   import About from "./About.svelte";
+  import ExtensionsPage from "./ExtensionsPage.svelte";
+
+  const WEBSTORE_URL = "https://chromewebstore.google.com";
 
   const aboutIcon =
     "data:image/svg+xml," +
     encodeURIComponent(
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#8ab4f8"/><rect x="7.2" y="7" width="1.6" height="5" rx="0.8" fill="#1e1e1e"/><circle cx="8" cy="4.8" r="1" fill="#1e1e1e"/></svg>',
+    );
+
+  const extensionsIcon =
+    "data:image/svg+xml," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#8ab4f8" d="M6.5 2a1.5 1.5 0 0 1 1.5 1.5V4h2.5A1.5 1.5 0 0 1 12 5.5V8h.5a1.5 1.5 0 0 1 0 3H12v2.5a1.5 1.5 0 0 1-1.5 1.5H8v-.5a1.5 1.5 0 0 0-3 0v.5H3.5A1.5 1.5 0 0 1 2 13.5V11h.5a1.5 1.5 0 0 0 0-3H2V5.5A1.5 1.5 0 0 1 3.5 4H5v-.5A1.5 1.5 0 0 1 6.5 2Z"/></svg>',
     );
 
   const internalUrls = new InternalUrlsPlugin({
@@ -34,11 +51,37 @@
         favicon: aboutIcon,
         component: About,
       },
+      extensions: {
+        title: "Extensions",
+        favicon: extensionsIcon,
+        component: ExtensionsPage,
+      },
     },
   });
+
+  let chemical = $state();
+  let ready = $state(false);
+  let tabs = $state();
+  let orientation = $state("horizontal");
+  let extensionsOpen = $state(false);
+
+  async function openPage(url) {
+    extensionsOpen = false;
+    const created = await chemical?.extensions?.createTab?.(url, {
+      active: true,
+    });
+    if (created === null || created === undefined) {
+      tabs?.go(url);
+    }
+  }
 </script>
 
-<Chemical bind:this={chemical} bind:ready plugins={[internalUrls]} />
+<Chemical
+  bind:this={chemical}
+  bind:ready
+  plugins={[internalUrls, WebStorePlugin]}
+  extensions
+/>
 
 <div class="browser" data-orientation={orientation}>
   <Tabs bind:this={tabs} {chemical} {ready} persist>
@@ -83,6 +126,85 @@
           <Autocomplete class="suggestions" />
         </div>
 
+        <div class="extensions-wrap">
+          <Extensions bind:open={extensionsOpen}>
+            <ExtensionActions class="extension-action">
+              <ExtensionIcon class="extension-action-icon">🧩</ExtensionIcon>
+              <ExtensionBadge class="extension-badge" />
+            </ExtensionActions>
+
+            <ExtensionsTrigger class="extensions-toggle">🧩</ExtensionsTrigger>
+
+            <ExtensionsMenu class="extensions-menu">
+              <div class="extensions-menu-title">Extensions</div>
+
+              <ExtensionList class="extension-item">
+                {#snippet empty()}
+                  <div class="extensions-empty">No extensions installed</div>
+                {/snippet}
+                {#snippet children(ext, actions)}
+                  <button
+                    type="button"
+                    class="extension-main"
+                    disabled={!ext.enabled}
+                    onclick={(e) => actions.trigger(e.currentTarget)}
+                  >
+                    <ExtensionIcon class="extension-icon">🧩</ExtensionIcon>
+                    <span class="extension-text">
+                      <ExtensionName class="extension-name" />
+                      <span class="extension-sub">
+                        {ext.enabled ? `v${ext.version}` : "Disabled"}
+                      </span>
+                    </span>
+                  </button>
+                  {#if ext.optionsUrl}
+                    <button
+                      type="button"
+                      class="extension-icon-btn"
+                      disabled={!ext.enabled}
+                      title="Extension options"
+                      aria-label="Extension options"
+                      onclick={() => openPage(ext.optionsUrl)}
+                    >
+                      ⚙
+                    </button>
+                  {/if}
+                  <ExtensionPin class="extension-icon-btn">📌</ExtensionPin>
+                  <ExtensionToggle class="extension-switch" />
+                  <ExtensionRemove class="extension-icon-btn">
+                    ✕
+                  </ExtensionRemove>
+                {/snippet}
+              </ExtensionList>
+
+              <div class="extensions-footer">
+                <button
+                  type="button"
+                  class="extensions-menu-link"
+                  onclick={() => openPage("internal://extensions")}
+                >
+                  <span>Manage extensions</span>
+                </button>
+                <button
+                  type="button"
+                  class="extensions-menu-link"
+                  onclick={() => openPage(WEBSTORE_URL)}
+                >
+                  <span>Chrome Web Store</span>
+                  <span class="link-arrow">↗</span>
+                </button>
+                <ExtensionInstall class="extension-install">
+                  {#snippet children(installing)}
+                    {installing ? "Installing…" : "Install from file…"}
+                  {/snippet}
+                </ExtensionInstall>
+              </div>
+            </ExtensionsMenu>
+
+            <ExtensionPopup class="extension-popup" />
+          </Extensions>
+        </div>
+
         <button
           type="button"
           onclick={() =>
@@ -108,6 +230,15 @@
           title="Pin active tab"
         >
           📌
+        </button>
+        <button
+          type="button"
+          onclick={() => tabs.toggleDevtools()}
+          data-open={tabs?.isDevtoolsOpen() || undefined}
+          aria-label="Toggle DevTools"
+          title="Toggle DevTools"
+        >
+          &lt;/&gt;
         </button>
       </div>
 
@@ -264,16 +395,18 @@
     border-bottom: 1px solid #444746;
   }
 
-  .toolbar button {
+  .toolbar > button,
+  .extensions-wrap :global(.extension-action),
+  .extensions-wrap :global(.extensions-toggle) {
     flex-shrink: 0;
     width: 28px;
     height: 28px;
     padding: 0;
     border: none;
-    border-radius: 50%;
+    border-radius: 8px;
     background: transparent;
     color: #9aa0a6;
-    font-size: 18px;
+    font-size: 16px;
     line-height: 1;
     display: inline-flex;
     align-items: center;
@@ -281,15 +414,255 @@
     cursor: pointer;
   }
 
-  .toolbar button:hover {
-    background: rgba(255, 255, 255, 0.08);
+  .toolbar > button:hover,
+  .extensions-wrap :global(.extension-action:hover),
+  .extensions-wrap :global(.extension-action[data-open]),
+  .extensions-wrap :global(.extensions-toggle:hover),
+  .extensions-wrap :global(.extensions-toggle[data-open]) {
+    background: rgba(255, 255, 255, 0.1);
     color: #e8eaed;
   }
 
-  .toolbar button:disabled {
+  .toolbar > button:disabled {
     opacity: 0.35;
     cursor: default;
     pointer-events: none;
+  }
+
+  .extensions-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .extensions-wrap :global(.extension-action-icon) {
+    width: 18px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .extensions-wrap :global(.extension-badge) {
+    position: absolute;
+    right: -3px;
+    bottom: -2px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    border-radius: 7px;
+    background: #db4437;
+    color: #ffffff;
+    box-shadow: 0 0 0 1px #3c3c3c;
+    font-size: 9px;
+    font-weight: 600;
+    line-height: 14px;
+    text-align: center;
+    pointer-events: none;
+  }
+
+  .extensions-wrap :global(.extensions-menu) {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 40;
+    width: 320px;
+    padding: 8px 0;
+    border: 1px solid #3f4043;
+    border-radius: 12px;
+    background: #292a2d;
+    color: #e8eaed;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  }
+
+  .extensions-wrap :global(.extensions-menu[data-dragover]) {
+    border-color: #8ab4f8;
+  }
+
+  .extensions-menu-title {
+    padding: 4px 16px 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .extensions-empty {
+    padding: 8px 16px;
+    color: #9aa0a6;
+  }
+
+  .extensions-wrap :global(.extension-item) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px 6px 14px;
+  }
+
+  .extensions-wrap :global(.extension-item:hover) {
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .extension-main {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .extension-main:disabled {
+    cursor: default;
+  }
+
+  .extensions-wrap :global(.extension-icon) {
+    width: 20px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .extension-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .extension-sub {
+    font-size: 11px;
+    color: #9aa0a6;
+  }
+
+  .extensions-wrap :global(.extension-icon-btn) {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #9aa0a6;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .extensions-wrap
+    :global(.extension-icon-btn[data-extension-pin]:not([data-pinned])) {
+    opacity: 0.4;
+  }
+
+  .extensions-wrap :global(.extension-icon-btn:hover) {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.1);
+    color: #e8eaed;
+  }
+
+  .extensions-wrap :global(.extension-icon-btn:disabled) {
+    opacity: 0.3;
+    cursor: default;
+    pointer-events: none;
+  }
+
+  .extensions-wrap :global(.extension-switch) {
+    position: relative;
+    flex-shrink: 0;
+    width: 32px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    background: #5f6368;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+
+  .extensions-wrap :global(.extension-switch::after) {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #ffffff;
+    transition: transform 0.15s;
+  }
+
+  .extensions-wrap :global(.extension-switch[data-enabled]) {
+    background: #8ab4f8;
+  }
+
+  .extensions-wrap :global(.extension-switch[data-enabled]::after) {
+    transform: translateX(14px);
+  }
+
+  .extensions-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 6px;
+    padding: 8px 10px 2px;
+    border-top: 1px solid #3f4043;
+  }
+
+  .extensions-menu-link {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #e8eaed;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .extensions-menu-link:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .link-arrow {
+    color: #9aa0a6;
+    font-size: 12px;
+  }
+
+  .extensions-wrap :global(.extension-install) {
+    width: 100%;
+    height: 32px;
+    margin-top: 4px;
+    border: 0;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #e8eaed;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .extensions-wrap :global(.extension-install:hover) {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .extensions-wrap :global(.extension-popup) {
+    border: 1px solid #3f4043;
+    border-radius: 12px;
+    background: #ffffff;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
   }
 
   .address-wrap {

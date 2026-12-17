@@ -19,7 +19,11 @@
     "searchEngines.js",
     "AdblockPlugin.js",
     "sw.js",
-    "blacklist.txt"
+    "blacklist.txt",
+    "ExtensionsPlugin.js",
+    "extensions/",
+    "tsconfig.json",
+    "tsconfig.worker.json"
   ],
   "exports": {
     ".": "./index.js",
@@ -27,14 +31,20 @@
     "./Frame": "./Frame.svelte",
     "./Autocomplete": "./Autocomplete.svelte",
     "./tabs": "./tabs/index.js",
+    "./extensions": "./extensions/ui/index.js",
     "./searchEngines": "./searchEngines.js",
     "./AdblockPlugin": "./AdblockPlugin.js",
-    "./InternalUrlsPlugin": "./InternalUrlsPlugin.js"
+    "./InternalUrlsPlugin": "./InternalUrlsPlugin.js",
+    "./WebStorePlugin": "./WebStorePlugin.js",
+    "./ExtensionsPlugin": "./ExtensionsPlugin.js",
+    "./ChiiPlugin": "./ChiiPlugin.js",
+    "./vite": "./vite.js"
   },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "start": "node dev/server.js",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "fetch-adblock": "curl -o blacklist.txt https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt"
   },
   "devEngines": {
@@ -52,14 +62,21 @@
     "@mercuryworkshop/scramjet": "2.1.0",
     "@mercuryworkshop/scramjet-controller": "^0.1.0",
     "@mercuryworkshop/scramjet-utils": "^0.0.3",
+    "esbuild": "^0.28.2",
     "express": "^5.3.0",
+    "jszip": "^3.10.1",
     "mathjs": "^15.2.0"
   },
   "peerDependencies": {
     "svelte": "^5.56.1"
   },
   "devDependencies": {
+    "@mercuryworkshop/wisp-js": "^0.5.4",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "chii": "^1.15.5",
+    "chobitsu": "^1.8.6",
+    "playwright-core": "^1.61.1",
+    "typescript": "^7.0.2",
     "vite": "^8.3.8"
   }
 }

@@ -5,6 +5,9 @@
   let {
     cache = false,
     adblock = undefined,
+    extensions = undefined,
+    chiiUrl = undefined,
+    chobitsuUrl = undefined,
     plugins = [],
     linkhandler = undefined,
     catchlinks = undefined,
@@ -55,16 +58,24 @@
             else delete ctx.frameRefs[item.id];
           }
         }
+        bind:devtools={
+          () => ctx.isDevtoolsOpen(item.id),
+          (open) => ctx.setDevtools(item.id, open)
+        }
         chemical={ctx.chemical}
         ready={ctx.ready}
         src={item.initialUrl}
         trackHistory={false}
+        chemicalTabId={item.id}
         initialHistory={item.initialHistory}
         initialHistoryIndex={item.initialHistoryIndex}
         autoHttps
         searchEngine={ctx.searchEngine}
         {cache}
         {adblock}
+        {extensions}
+        {chiiUrl}
+        {chobitsuUrl}
         {plugins}
         {catchlinks}
         {onpointerdown}
