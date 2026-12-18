@@ -75,7 +75,7 @@ export class StorageArea {
     const prefixed = entries.map(([k, v]) => [`${this.prefix()}${k}`, v] as [string, unknown]);
     this.writeChain = this.writeChain
       .then(() => dbWriteMany(EXT_STORAGE_STORE, prefixed))
-      .catch((e) => console.error(`[sapphire] storage.${this.area} write failed`, e));
+      .catch((e) => console.error(`[chemical:extensions] storage.${this.area} write failed`, e));
   }
 
   async get(keys: unknown): Promise<Record<string, unknown>> {

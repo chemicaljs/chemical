@@ -1,8 +1,3 @@
-/*
- * Chemical's browser-extension subsystem (extensions/).
- * Originally based on Sapphire by x8rr, carbon06 and decayed;
- * merged into Chemical as a first-class feature.
-**/
 {
   "compilerOptions": {
     "target": "ES2022",
@@ -18,6 +13,5 @@
     "noUnusedParameters": true,
     "resolveJsonModule": true
   },
-  "include": ["extensions"],
-  "exclude": ["extensions/router/ExtensionsRouter.ts", "extensions/router/swEntry.ts"]
+  "include": ["extensions"]
 }

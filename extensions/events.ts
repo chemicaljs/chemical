@@ -99,7 +99,7 @@ export class ChromeEvent {
     try {
       return entry.fn(...args);
     } catch (e) {
-      console.error(`[sapphire]${this.label ? ` ${this.label}:` : ""} Error in event handler for ${this.name}:`, e);
+      console.error(`[chemical:extensions]${this.label ? ` ${this.label}:` : ""} Error in event handler for ${this.name}:`, e);
       return undefined;
     }
   }

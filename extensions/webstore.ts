@@ -230,9 +230,7 @@ export function spoofChromeNavigator(
           },
         },
       };
-    } catch {
-      // ignore
-    }
+    } catch {}
   }
 }
 
@@ -299,7 +297,7 @@ function createEvent() {
         try {
           listener(...args);
         } catch (e) {
-          console.error("[sapphire] web store listener failed", e);
+          console.error("[chemical:extensions] web store listener failed", e);
         }
       }
     },
@@ -364,9 +362,7 @@ function chromeObject(win: Window): Record<string, unknown> {
     chrome = {};
     try {
       realm.chrome = chrome;
-    } catch {
-      // ignore
-    }
+    } catch {}
   }
   return chrome;
 }
@@ -386,26 +382,20 @@ function assign(
   } catch {
     try {
       target[key] = value;
-    } catch {
-      // ignore
-    }
+    } catch {}
   }
 }
 
 function setLastError(runtime: Record<string, unknown>, message: string): void {
   try {
     runtime.lastError = { message };
-  } catch {
-    // ignore
-  }
+  } catch {}
 }
 
 function clearLastError(runtime: Record<string, unknown>): void {
   try {
     delete runtime.lastError;
-  } catch {
-    // ignore
-  }
+  } catch {}
 }
 
 function finish<T>(

@@ -33,7 +33,7 @@ export function createContextMenus(env: Env): Namespace {
     } catch (e) {
       const message = (e as Error).message;
       if (typeof cb === "function") queueMicrotask(() => invokeCallbackWithError(ctx, cb as () => void, message));
-      else queueMicrotask(() => console.error(`[sapphire] ${ext.manifest.name}: Unchecked runtime.lastError: ${message}`));
+      else queueMicrotask(() => console.error(`[chemical:extensions] ${ext.manifest.name}: Unchecked runtime.lastError: ${message}`));
       return false;
     }
   };
@@ -155,7 +155,7 @@ export function contextMenuEntries(s: ExtensionsEngine, info: ContextInfo): Cont
     const top = build(undefined);
     // Chrome folds more than one top-level item under the extension's name.
     if (top.length > 1) {
-      out.push({ extId: ext.id, extName: ext.manifest.name, id: `__sapphire_root_${ext.id}`, title: ext.manifest.name, type: "normal", checked: false, enabled: true, children: top });
+      out.push({ extId: ext.id, extName: ext.manifest.name, id: `__chemical_root_${ext.id}`, title: ext.manifest.name, type: "normal", checked: false, enabled: true, children: top });
     } else out.push(...top);
   }
   return out;

@@ -3,6 +3,26 @@ export const DEFAULT_CHII_URL = "/chii/chii_app.html";
 
 const codeCache = new Map();
 
+// Scramjet clients of the top-level documents in frames with a ChiiPlugin,
+// keyed by window, so devtools can relax the page's emulated CSP.
+const frameClients = new WeakMap();
+
+/**
+ * Scramjet enforces the page's Content-Security-Policy itself, so on sites
+ * without 'unsafe-eval' (GitHub, Hacker News, Google...) every console
+ * expression fails with an EvalError. Real DevTools ignore the page's CSP
+ * for console evaluation; this drops the header-delivered policy for the
+ * document devtools is attached to so the console works there too.
+ */
+export function allowDevtoolsEval(win) {
+  const client = win && frameClients.get(win);
+  if (!client?.initHeaders) return;
+  try {
+    client.initHeaders.delete("content-security-policy");
+    client.box?.cspStates?.delete(client);
+  } catch {}
+}
+
 export function getChiiFrontendUrl(chiiUrl = DEFAULT_CHII_URL) {
   if (typeof location === "undefined") return chiiUrl;
   const sep = chiiUrl.includes("?") ? "&" : "?";
@@ -45,6 +65,7 @@ export async function injectChobitsu(win, chobitsuUrl = DEFAULT_CHOBITSU_URL) {
     return null;
   }
 
+  allowDevtoolsEval(win);
   if (win.chobitsu) return win.chobitsu;
 
   const code = await loadChobitsuCode(chobitsuUrl);
@@ -280,9 +301,11 @@ export class ChiiPlugin {
 
     this.install = (frame, plugin) => {
       plugin.tap(frame.hooks.init.post, (context) => {
-        if (!context?.isTopLevel || !isEnabled()) return;
+        if (!context?.isTopLevel) return;
         const win = context.window;
         if (!win) return;
+        if (context.client) frameClients.set(win, context.client);
+        if (!isEnabled()) return;
         void injectChobitsu(win, chobitsuUrl)
           .then(() => {
             onDocumentReady?.(win);

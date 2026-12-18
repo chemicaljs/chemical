@@ -102,9 +102,7 @@ function nativeChromeExtras(win: Window): Namespace {
     if (native && typeof native === "object") {
       for (const key of ["app", "csi", "loadTimes"]) if (key in native) out[key] = native[key];
     }
-  } catch {
-    // ignore
-  }
+  } catch {}
   return out;
 }
 
@@ -149,7 +147,7 @@ function buildNamespaces(s: ExtensionsEngine, ctx: ExtensionContext): Namespace 
     try {
       api[name] = build(env);
     } catch (e) {
-      console.error(`[sapphire] failed to build chrome.${name}`, e);
+      console.error(`[chemical:extensions] failed to build chrome.${name}`, e);
     }
   }
   const system: Namespace = {};

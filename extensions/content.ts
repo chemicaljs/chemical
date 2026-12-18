@@ -62,7 +62,7 @@ function stackExtension(): { extId: string; user: boolean } | null {
       const extId = isExtensionHost(host);
       if (extId) {
         const pathStart = at + suffix.length + 2;
-        return { extId, user: stack.startsWith("__sapphire_user_script__/", pathStart) };
+        return { extId, user: stack.startsWith("__chemical_user_script__/", pathStart) };
       }
     }
     at = stack.indexOf(`.${suffix}/`, at + 1);
@@ -72,7 +72,7 @@ function stackExtension(): { extId: string; user: boolean } | null {
   // Chrome would show for any extension-injected code — some extensions parse their own
   // call stack expecting exactly that scheme, so it can't use the fake https:// alias
   // like other isolated-world files do.
-  const marker = "__sapphire_user_script__/";
+  const marker = "__chemical_user_script__/";
   let m = stack.indexOf(`/${marker}`);
   while (m !== -1) {
     const start = stack.lastIndexOf("chrome-extension://", m);
@@ -142,7 +142,7 @@ export function installContentWorld(
           },
         });
       } catch (e) {
-        console.warn("[sapphire] could not install chrome." + name + " accessor", e);
+        console.warn("[chemical:extensions] could not install chrome." + name + " accessor", e);
       }
     }
   }
@@ -172,7 +172,6 @@ export function contentContext(s: ExtensionsEngine, world: ContentWorld, ext: Ex
   return ctx;
 }
 
-// ---- script / style injection ------------------------------------------------
 
 function appendTarget(doc: Document): Element | null {
   return doc.head ?? doc.documentElement ?? null;
@@ -291,9 +290,7 @@ function hookDefineProperty(world: ContentWorld): void {
     win.Reflect.defineProperty = new Proxy(nativeReflect, {
       apply: (t, thisArg, args) => Reflect.apply(t, thisArg, [args[0], args[1], rewrite(args[0], args[1], args[2])]),
     });
-  } catch {
-    // ignore
-  }
+  } catch {}
 }
 
 export function runScript(world: ContentWorld, code: string, sourceUrl: string, ctx: ExtensionContext | null): void {
@@ -309,7 +306,7 @@ export function runScript(world: ContentWorld, code: string, sourceUrl: string, 
     target.appendChild(script);
     script.remove();
   } catch (e) {
-    console.warn("[sapphire] content script injection failed", sourceUrl, e);
+    console.warn("[chemical:extensions] content script injection failed", sourceUrl, e);
   } finally {
     world.injecting = previous;
     if (before) isolatePatches(world, before);
@@ -322,7 +319,7 @@ function sourceUrlFor(ext: ExtensionState, file: string, world: ExecutionWorld):
   // treatment of extension-injected code's sourceURL regardless of world — some
   // extensions (e.g. userscript managers) verify their own call stack against that
   // exact scheme. stackExtension() recognizes this form via the marker path segment.
-  if (world === "USER_SCRIPT") return `chrome-extension://${ext.id}/__sapphire_user_script__/${file.replace(/^\/+/, "")}`;
+  if (world === "USER_SCRIPT") return `chrome-extension://${ext.id}/__chemical_user_script__/${file.replace(/^\/+/, "")}`;
   return extensionUrl(ext.id, file);
 }
 
@@ -340,11 +337,11 @@ export function injectStyle(world: ContentWorld, ext: ExtensionState, css: strin
   try {
     const style = doc.createElement("style");
     style.textContent = localizeCss(ext, css);
-    style.setAttribute("data-sapphire-extension", ext.id);
+    style.setAttribute("data-chemical-extension", ext.id);
     target.appendChild(style);
     world.styles.push({ extId: ext.id, key, el: style });
   } catch (e) {
-    console.warn("[sapphire] content style injection failed", e);
+    console.warn("[chemical:extensions] content style injection failed", e);
   }
 }
 
@@ -358,7 +355,6 @@ export function removeStyle(world: ContentWorld, extId: string, key: string): vo
   }
 }
 
-// ---- declared content scripts ---------------------------------------------
 
 function effectiveUrl(world: ContentWorld, cs: ContentScriptRegistration): string | null {
   const url = world.url;
@@ -410,7 +406,7 @@ function injectRegistration(s: ExtensionsEngine, world: ContentWorld, cs: Conten
       name = `${cs.id ?? "script"}-${i}.js`;
     }
     if (code === null) {
-      console.warn(`[sapphire] ${ext.manifest.name}: content script ${name} was not preloaded`);
+      console.warn(`[chemical:extensions] ${ext.manifest.name}: content script ${name} was not preloaded`);
       return;
     }
     runScript(world, code, sourceUrlFor(ext, name, cs.world), ctx);
@@ -466,7 +462,6 @@ export function whenReady(world: ContentWorld, state: "interactive" | "complete"
   doc.addEventListener("readystatechange", onChange);
 }
 
-// ---- scripting.executeScript / tabs.executeScript ---------------------------
 
 export interface ScriptInjection {
   func?: string;
@@ -515,22 +510,18 @@ export function executeInWorld(s: ExtensionsEngine, world: ContentWorld, ext: Ex
         resolve(undefined);
         return;
       }
-      const key = `__sapphire_result_${randomId(16)}`;
+      const key = `__chemical_result_${randomId(16)}`;
       let settled = false;
       const finish = (payload: { v?: unknown; e?: string }) => {
         if (settled) return;
         settled = true;
         try {
           delete (world.win as unknown as Record<string, unknown>)[key];
-        } catch {
-          // ignore
-        }
+        } catch {}
         if (payload && "e" in payload && payload.e !== undefined) {
           try {
             (world.win as unknown as { console: Console }).console.error(payload.e);
-          } catch {
-            // ignore
-          }
+          } catch {}
           resolve(undefined);
           return;
         }
@@ -554,7 +545,7 @@ export function executeInWorld(s: ExtensionsEngine, world: ContentWorld, ext: Ex
         finish({ e: `Error: ${(e as Error).message}` });
         return;
       }
-      runScript(world, code, sourceUrlFor(ext, `__sapphire_execute_script__/${key}.js`, injection.world), ctx);
+      runScript(world, code, sourceUrlFor(ext, `__chemical_execute_script__/${key}.js`, injection.world), ctx);
       if (!settled) setTimeout(() => finish({ v: undefined }), 30000);
     };
     if (injection.injectImmediately || world.doc.readyState !== "loading") go();
@@ -562,7 +553,6 @@ export function executeInWorld(s: ExtensionsEngine, world: ContentWorld, ext: Ex
   });
 }
 
-// ---- externally_connectable: chrome.runtime for matching web pages ----------
 
 function buildExternallyConnectableChrome(s: ExtensionsEngine, world: ContentWorld): unknown {
   const exts = s.registry.list().filter((ext) => ext.enabled && ext.manifest.externally_connectable?.matches?.some((p) => matchPattern(p, world.url)));

@@ -1,8 +1,103 @@
-import * as Scramjet from "@mercuryworkshop/scramjet";
 import * as ScramjetController from "@mercuryworkshop/scramjet-controller";
 
-const { BareResponse } = Scramjet;
 const { ManagedPlugin } = ScramjetController;
+
+function parseRawRuleset(content) {
+  const rules = [];
+  for (let line of content.split(/\r?\n/)) {
+    line = line.trim();
+    if (!line || line.startsWith("#") || line.startsWith("!")) continue;
+
+    if (line.startsWith("127.0.0.1") || line.startsWith("0.0.0.0")) {
+      const host = line.split(/\s+/)[1];
+      if (host && host !== "localhost") rules.push(host);
+    } else if (line.startsWith("||")) {
+      const domain = line.slice(2).replace(/\^.*$/, "");
+      if (domain) rules.push(domain);
+    } else {
+      rules.push(line);
+    }
+  }
+  return rules;
+}
+
+export class AdblockRuleset {
+  domains = new Set();
+  patterns = [];
+
+  static fromRaw(content) {
+    const ruleset = new AdblockRuleset();
+    ruleset.addRaw(content);
+    return ruleset;
+  }
+
+  add(rules) {
+    for (const rawRule of rules) {
+      const rule = rawRule.trim().toLowerCase();
+      if (!rule || rule.startsWith("#") || rule.startsWith("!")) continue;
+
+      if (rule.length > 2 && rule.startsWith("/") && rule.endsWith("/")) {
+        try {
+          this.patterns.push({
+            raw: rule,
+            regex: new RegExp(rule.slice(1, -1), "i"),
+          });
+        } catch (err) {
+          console.warn(`[chemical] invalid adblock regex "${rule}"`, err);
+        }
+      } else if (rule.includes("*") || rule.includes("?")) {
+        const source = rule
+          .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+          .replace(/\*/g, ".*")
+          .replace(/\?/g, ".");
+        this.patterns.push({ raw: rule, regex: new RegExp(`^${source}$`, "i") });
+      } else {
+        this.domains.add(rule);
+      }
+    }
+  }
+
+  addRaw(content) {
+    this.add(parseRawRuleset(content));
+  }
+
+  remove(rule) {
+    const clean = rule.trim().toLowerCase();
+    this.domains.delete(clean);
+    this.patterns = this.patterns.filter((p) => p.raw !== clean);
+  }
+
+  clear() {
+    this.domains.clear();
+    this.patterns = [];
+  }
+
+  match(url) {
+    const hostname = url.hostname.toLowerCase();
+    if (this.domains.has(hostname)) return hostname;
+
+    const labels = hostname.split(".");
+    for (let i = 1; i < labels.length - 1; i++) {
+      const parent = labels.slice(i).join(".");
+      if (this.domains.has(parent)) return parent;
+    }
+
+    const href = url.href.toLowerCase();
+    for (const { raw, regex } of this.patterns) {
+      if (regex.test(hostname) || regex.test(href)) return raw;
+    }
+    return null;
+  }
+}
+
+let defaultRuleset = null;
+
+export function loadDefaultRuleset() {
+  defaultRuleset ??= import("./blacklist.txt?raw").then(({ default: text }) =>
+    AdblockRuleset.fromRaw(text),
+  );
+  return defaultRuleset;
+}
 
 export class AdblockPlugin extends ManagedPlugin {
   constructor(options = {}) {
@@ -10,157 +105,81 @@ export class AdblockPlugin extends ManagedPlugin {
     this.enabled = options.enabled ?? true;
     this.blockedStatus = options.blockedStatus ?? 204;
     this.onBlock = options.onBlock;
-    this._blockedCount = 0;
-    this.blockedDomains = new Set();
-    this.patternRules = [];
+    this.blockedCount = 0;
+    this.ruleset = new AdblockRuleset();
+    this.rulesets = [this.ruleset];
 
-    if (options.rules) {
-      this.addRules(options.rules);
-    }
+    if (options.rules) this.ruleset.add(options.rules);
+    for (const raw of options.rawRulesets ?? []) this.ruleset.addRaw(raw);
 
-    if (options.rawRulesets) {
-      for (const raw of options.rawRulesets) {
-        this.parseAndAddRawRuleset(raw);
-      }
-    }
+    this.ready = options.defaultRules
+      ? loadDefaultRuleset().then((ruleset) => {
+          this.rulesets.push(ruleset);
+        })
+      : Promise.resolve();
   }
 
-  get blockedCount() {
-    return this._blockedCount;
+  get blockedDomains() {
+    return this.ruleset.domains;
+  }
+
+  get patternRules() {
+    return this.ruleset.patterns;
   }
 
   resetCount() {
-    this._blockedCount = 0;
+    this.blockedCount = 0;
   }
 
   addRules(rules) {
-    for (const rawRule of rules) {
-      const rule = rawRule.trim().toLowerCase();
-      if (!rule || rule.startsWith("#") || rule.startsWith("!")) continue;
-
-      if (rule.startsWith("/") && rule.endsWith("/") && rule.length > 2) {
-        try {
-          this.patternRules.push({
-            raw: rule,
-            regex: new RegExp(rule.slice(1, -1), "i"),
-          });
-        } catch (err) {
-          console.warn(`[scramjet-adblock] Invalid regex rule "${rule}":`, err);
-        }
-        continue;
-      }
-
-      if (rule.includes("*") || rule.includes("?")) {
-        const regexStr = rule
-          .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-          .replace(/\*/g, ".*")
-          .replace(/\?/g, ".");
-        this.patternRules.push({
-          raw: rule,
-          regex: new RegExp(`^${regexStr}$`, "i"),
-        });
-        continue;
-      }
-
-      this.blockedDomains.add(rule);
-    }
+    this.ruleset.add(rules);
   }
 
   parseAndAddRawRuleset(content) {
-    const lines = content.split(/\r?\n/);
-    const extracted = [];
-
-    for (let line of lines) {
-      line = line.trim();
-      if (!line || line.startsWith("#") || line.startsWith("!")) continue;
-
-      if (line.startsWith("127.0.0.1") || line.startsWith("0.0.0.0")) {
-        const parts = line.split(/\s+/);
-        if (parts.length >= 2 && parts[1] !== "localhost") {
-          extracted.push(parts[1]);
-        }
-        continue;
-      }
-
-      if (line.startsWith("||")) {
-        const domain = line.slice(2).replace(/\^.*$/, "");
-        if (domain) extracted.push(domain);
-        continue;
-      }
-
-      extracted.push(line);
-    }
-
-    this.addRules(extracted);
+    this.ruleset.addRaw(content);
   }
 
   removeRule(rule) {
-    const clean = rule.trim().toLowerCase();
-    this.blockedDomains.delete(clean);
-    this.patternRules = this.patternRules.filter((r) => r.raw !== clean);
+    this.ruleset.remove(rule);
   }
 
   clearRules() {
-    this.blockedDomains.clear();
-    this.patternRules = [];
+    this.ruleset.clear();
   }
 
-  isBlocked(url) {
+  isBlocked(rawUrl) {
+    let url;
     try {
-      const parsed = new URL(url);
-      const hostname = parsed.hostname.toLowerCase();
-      const fullUrl = parsed.href.toLowerCase();
-
-      if (this.blockedDomains.has(hostname)) {
-        return { blocked: true, matchedRule: hostname };
-      }
-
-      const parts = hostname.split(".");
-      for (let i = 1; i < parts.length - 1; i++) {
-        const parentDomain = parts.slice(i).join(".");
-        if (this.blockedDomains.has(parentDomain)) {
-          return { blocked: true, matchedRule: parentDomain };
-        }
-      }
-
-      for (const { raw, regex } of this.patternRules) {
-        if (regex.test(hostname) || regex.test(fullUrl)) {
-          return { blocked: true, matchedRule: raw };
-        }
-      }
-    } catch {}
-
+      url = new URL(rawUrl);
+    } catch {
+      return { blocked: false };
+    }
+    for (const ruleset of this.rulesets) {
+      const matchedRule = ruleset.match(url);
+      if (matchedRule) return { blocked: true, matchedRule };
+    }
     return { blocked: false };
   }
 
   install(frame) {
     super.install(frame);
 
-    const hooks = frame.fetchHandler.hooks.fetch;
+    this.tap(frame.fetchHandler.hooks.fetch.request, async (ctx, props) => {
+      if (!this.enabled || props.earlyResponse) return;
+      await this.ready;
 
-    this.tap(hooks.request, async (ctx, props) => {
-      if (!this.enabled) return;
-      if (props.earlyResponse) return;
+      const url = ctx.parsed.url.href;
+      const { blocked, matchedRule } = this.isBlocked(url);
+      if (!blocked) return;
 
-      const targetUrl = ctx.parsed.url.href;
-      const { blocked, matchedRule } = this.isBlocked(targetUrl);
-
-      if (blocked) {
-        this._blockedCount++;
-        if (this.onBlock && matchedRule) {
-          this.onBlock(targetUrl, matchedRule);
-        }
-
-        props.earlyResponse = BareResponse.fromNativeResponse(
-          new Response(null, {
-            status: this.blockedStatus,
-            statusText: "Blocked by Scramjet Adblock",
-            headers: new Headers({
-              "x-scramjet-blocked-by": "adblock-plugin",
-            }),
-          }),
-        );
-      }
+      this.blockedCount++;
+      this.onBlock?.(url, matchedRule);
+      // Scramjet converts a native Response passed as earlyResponse itself.
+      props.earlyResponse = new Response(null, {
+        status: this.blockedStatus,
+        statusText: "Blocked by Scramjet Adblock",
+        headers: { "x-scramjet-blocked-by": "adblock-plugin" },
+      });
     });
   }
 }

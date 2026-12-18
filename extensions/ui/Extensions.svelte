@@ -1,8 +1,7 @@
 <script>
   import { getContext, setContext } from "svelte";
 
-  const MAX_CACHED_ICON_BYTES = 48 * 1024;
-  const blobToDataCache = new Map();
+  const MAX_CACHED_ICON_LENGTH = 64 * 1024;
 
   let {
     chemical = undefined,
@@ -59,43 +58,26 @@
     }
   }
 
-  function serializeForCache(items, existingIcons) {
-    return items.map((ext) => {
-      let iconUrl = "";
-      if (typeof ext.iconUrl === "string") {
-        if (ext.iconUrl.startsWith("data:")) {
-          iconUrl = ext.iconUrl;
-        } else if (blobToDataCache.has(ext.iconUrl)) {
-          iconUrl = blobToDataCache.get(ext.iconUrl);
-        } else if (existingIcons.has(ext.id)) {
-          iconUrl = existingIcons.get(ext.id);
-        }
-      }
-      return {
-        id: ext.id,
-        name: ext.name ?? "",
-        title: ext.title ?? ext.name ?? "",
-        version: ext.version ?? "",
-        enabled: Boolean(ext.enabled),
-        hasPopup: Boolean(ext.hasPopup),
-        iconUrl,
-        badgeText: ext.badgeText ?? "",
-        badgeColor: ext.badgeColor ?? "",
-        badgeTextColor: ext.badgeTextColor ?? "",
-      };
-    });
-  }
-
   function writeCache(items) {
     const key = getCacheKey();
     if (!key || typeof localStorage === "undefined") return;
-    const existingIcons = new Map();
-    for (const prev of loadCachedList()) {
-      if (prev.iconUrl?.startsWith("data:")) {
-        existingIcons.set(prev.id, prev.iconUrl);
-      }
-    }
-    const payload = serializeForCache(items, existingIcons);
+    const payload = items.map((ext) => ({
+      id: ext.id,
+      name: ext.name ?? "",
+      title: ext.title ?? ext.name ?? "",
+      version: ext.version ?? "",
+      enabled: Boolean(ext.enabled),
+      hasPopup: Boolean(ext.hasPopup),
+      iconUrl:
+        typeof ext.iconUrl === "string" &&
+        ext.iconUrl.startsWith("data:") &&
+        ext.iconUrl.length <= MAX_CACHED_ICON_LENGTH
+          ? ext.iconUrl
+          : "",
+      badgeText: ext.badgeText ?? "",
+      badgeColor: ext.badgeColor ?? "",
+      badgeTextColor: ext.badgeTextColor ?? "",
+    }));
     try {
       localStorage.setItem(key, JSON.stringify(payload));
     } catch {
@@ -105,48 +87,6 @@
           JSON.stringify(payload.map((entry) => ({ ...entry, iconUrl: "" }))),
         );
       } catch {}
-    }
-
-    let pendingConversions = 0;
-    for (const ext of items) {
-      if (
-        typeof ext.iconUrl === "string" &&
-        ext.iconUrl.startsWith("blob:") &&
-        !blobToDataCache.has(ext.iconUrl)
-      ) {
-        const blobUrl = ext.iconUrl;
-        blobToDataCache.set(blobUrl, "");
-        pendingConversions++;
-        fetch(blobUrl)
-          .then((res) => (res.ok ? res.blob() : null))
-          .then((blob) => {
-            if (!blob || blob.size > MAX_CACHED_ICON_BYTES) return;
-            return new Promise((resolve) => {
-              const reader = new FileReader();
-              reader.onloadend = () => resolve(reader.result);
-              reader.onerror = () => resolve("");
-              reader.readAsDataURL(blob);
-            });
-          })
-          .then((dataUrl) => {
-            if (typeof dataUrl === "string" && dataUrl.startsWith("data:")) {
-              blobToDataCache.set(blobUrl, dataUrl);
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            pendingConversions--;
-            if (pendingConversions === 0 && manager) {
-              const latest = serializeForCache(
-                manager.getInstalledExtensions(),
-                existingIcons,
-              );
-              try {
-                localStorage.setItem(key, JSON.stringify(latest));
-              } catch {}
-            }
-          });
-      }
     }
   }
 
@@ -204,19 +144,14 @@
       return;
     }
 
-    const syncList = () => {
-      const next = mgr.getInstalledExtensions();
-      list = next;
-      writeCache(next);
-    };
     const syncPopup = (id) => {
       openPopupId = id ?? null;
     };
 
-    syncList();
+    refresh();
     syncPopup(mgr.getOpenPopupId?.() ?? null);
 
-    const offChange = mgr.onChange?.(syncList);
+    const offChange = mgr.onChange?.(refresh);
     const offPopup = mgr.onPopupChange?.(syncPopup);
     return () => {
       offChange?.();
@@ -233,6 +168,13 @@
       return host.mount(ext, iframe, options);
     });
   });
+
+  function refresh() {
+    if (!manager) return;
+    const next = manager.getInstalledExtensions();
+    list = next;
+    writeCache(next);
+  }
 
   export function isPinned(id) {
     return !unpinnedIds.includes(id);
@@ -322,12 +264,8 @@
         await file.arrayBuffer(),
         file.name,
       );
-      if (installed?.id) {
-        unpinnedIds = unpinnedIds.filter((id) => id !== installed.id);
-      }
-      const next = manager.getInstalledExtensions();
-      list = next;
-      writeCache(next);
+      unpinnedIds = unpinnedIds.filter((id) => id !== installed);
+      refresh();
       oninstall?.(installed);
       return installed;
     } catch (err) {
@@ -343,9 +281,7 @@
     try {
       await manager.uninstallExtension(id);
       unpinnedIds = unpinnedIds.filter((item) => item !== id);
-      const next = manager.getInstalledExtensions();
-      list = next;
-      writeCache(next);
+      refresh();
       onuninstall?.({ id });
     } catch (err) {
       onerror?.(err);
@@ -356,9 +292,7 @@
     if (!id || !manager) return;
     try {
       await manager.reloadExtension(id);
-      const next = manager.getInstalledExtensions();
-      list = next;
-      writeCache(next);
+      refresh();
     } catch (err) {
       onerror?.(err);
     }

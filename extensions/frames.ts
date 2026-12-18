@@ -65,9 +65,7 @@ function shieldHistory(win: Window): void {
         writable: true,
         configurable: true,
       });
-    } catch {
-      // ignore
-    }
+    } catch {}
   };
   wrap("back", () => {
     if (within(-1)) go(-1);
@@ -235,9 +233,7 @@ function installServiceWorkerShim(
         } else {
           c.window.dispatchEvent(event);
         }
-      } catch {
-        // ignore
-      }
+      } catch {}
     },
     focus: () => Promise.resolve(makeClient(c)),
     navigate: (url: string) => {
@@ -311,9 +307,7 @@ function installServiceWorkerShim(
         configurable: true,
         enumerable: false,
       });
-    } catch {
-      // ignore
-    }
+    } catch {}
   };
   define("importScripts", importScripts);
   define("clients", clients);
@@ -420,9 +414,7 @@ function installPageServiceWorkerShim(
       configurable: true,
       enumerable: true,
     });
-  } catch {
-    // ignore
-  }
+  } catch {}
   void s;
 }
 
@@ -443,7 +435,7 @@ export function dispatchServiceWorkerLifecycle(ctx: ExtensionContext): void {
       if (typeof handler === "function")
         (handler as (e: Event) => void).call(win, ev);
     } catch (e) {
-      console.warn("[sapphire] service worker lifecycle dispatch failed", e);
+      console.warn("[chemical:extensions] service worker lifecycle dispatch failed", e);
     }
   }
 }
@@ -499,9 +491,7 @@ export function onInitPre(
   try {
     const nav = (win as unknown as { navigation?: never }).navigation;
     if (nav) frameNavigation.set(win, nav);
-  } catch {
-    // ignore
-  }
+  } catch {}
   if (s.registry.contentScripts.length) hookAttachShadow(win);
 
   if (tabId !== null) {
@@ -561,7 +551,7 @@ export function onInitPre(
     try {
       (win as unknown as { chrome: unknown }).chrome = ctx.chrome;
     } catch (e) {
-      console.error("[sapphire] could not install chrome on extension page", e);
+      console.error("[chemical:extensions] could not install chrome on extension page", e);
     }
     if (kind === "background" && ext.manifest.background?.service_worker)
       installServiceWorkerShim(s, ctx);
@@ -613,9 +603,7 @@ export function onInitPost(
         writable: true,
         configurable: true,
       });
-    } catch {
-      // ignore
-    }
+    } catch {}
   }
 
   if (tabId !== null || parsed) shieldHistory(win);
@@ -709,9 +697,7 @@ function watchLifecycle(
         () => setTimeout(() => mo.disconnect(), 5000),
         { once: true },
       );
-    } catch {
-      // ignore
-    }
+    } catch {}
     const onUrlChange = (
       event: "onHistoryStateUpdated" | "onReferenceFragmentUpdated",
     ) => {
@@ -753,9 +739,7 @@ function watchLifecycle(
       win.addEventListener("hashchange", () =>
         onUrlChange("onReferenceFragmentUpdated"),
       );
-    } catch {
-      // ignore
-    }
+    } catch {}
   }
 }
 
@@ -775,9 +759,7 @@ function installKeyboardShortcuts(
       },
       true,
     );
-  } catch {
-    // ignore
-  }
+  } catch {}
 }
 
 function installContextMenuCapture(

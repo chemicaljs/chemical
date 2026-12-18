@@ -1,4 +1,4 @@
-const DB_NAME = "sapphire_extensions";
+const DB_NAME = "chemical_extensions";
 const DB_VERSION = 2;
 
 export const EXT_STORE = "extensions";
@@ -70,16 +70,6 @@ export async function dbGetAll<T = unknown>(store: string): Promise<T[]> {
     const tx = db.transaction(store, "readonly");
     const req = tx.objectStore(store).getAll();
     req.onsuccess = () => resolve(req.result as T[]);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-export async function dbGetAllKeys(store: string): Promise<IDBValidKey[]> {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(store, "readonly");
-    const req = tx.objectStore(store).getAllKeys();
-    req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }

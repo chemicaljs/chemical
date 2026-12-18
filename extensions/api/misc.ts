@@ -9,7 +9,6 @@ import { resolveCreateUrl } from "./tabs";
 import { declaredPermissions } from "./permissions";
 import type { Env, Namespace } from "./env";
 
-// ---- management ---------------------------------------------------------------
 
 export function extensionInfo(s: ExtensionsEngine, ext: ExtensionState) {
   const { permissions, origins } = declaredPermissions(ext);
@@ -100,7 +99,6 @@ export function createManagementSelf(env: Env): Namespace {
   };
 }
 
-// ---- commands / omnibox -----------------------------------------------------
 
 export function commandShortcut(ext: ExtensionState, name: string): string {
   const key = ext.manifest.commands?.[name]?.suggested_key;
@@ -140,7 +138,6 @@ export function createOmnibox(env: Env): Namespace {
   };
 }
 
-// ---- identity -----------------------------------------------------------------
 
 export function createIdentity(env: Env): Namespace {
   const { s, ctx, ext } = env;
@@ -159,7 +156,6 @@ export function createIdentity(env: Env): Namespace {
   };
 }
 
-// ---- idle / power / system / tts ---------------------------------------------
 
 export function createIdle(env: Env): Namespace {
   const { s, ctx, ext } = env;
@@ -278,7 +274,6 @@ export function createTts(env: Env): Namespace {
   };
 }
 
-// ---- settings-style namespaces ------------------------------------------------
 
 function chromeSetting(env: Env, key: string, defaultValue: unknown): Namespace {
   const { s, ctx, ext } = env;
@@ -433,7 +428,6 @@ export function createFontSettings(env: Env): Namespace {
   };
 }
 
-// ---- history / bookmarks / topSites / sessions / search ------------------------
 
 function historyResult(h: HistoryItem) {
   return { id: h.id, url: h.url, title: h.title, lastVisitTime: h.lastVisitTime, visitCount: h.visitCount, typedCount: h.typedCount };
@@ -688,7 +682,6 @@ export function createSearch(env: Env): Namespace {
   };
 }
 
-// ---- sidePanel / offscreen / tabGroups ------------------------------------------
 
 export function createSidePanel(env: Env): Namespace {
   const { s, ctx, ext } = env;
@@ -749,7 +742,6 @@ export function createOffscreen(env: Env): Namespace {
   };
 }
 
-// ---- declarativeContent -------------------------------------------------------
 
 export function createDeclarativeContent(env: Env): Namespace {
   const { ctx } = env;
@@ -773,7 +765,6 @@ export function createDeclarativeContent(env: Env): Namespace {
   };
 }
 
-// ---- dom / browsingData / misc stubs ------------------------------------------
 
 export function createDom(env: Env): Namespace {
   void env;

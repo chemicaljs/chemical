@@ -40,7 +40,7 @@ export interface ExtensionsEngineOptions {
   controller?: Controller;
   /** Where hidden background/offscreen frames are attached. Defaults to document.body. */
   backgroundRoot?: HTMLElement;
-  /** Host suffix of the per-extension https origin. Default "sapphire-extension.invalid". */
+  /** Host suffix of the per-extension https origin. Default "chemical-extension.invalid". */
   extensionHostSuffix?: string;
 }
 
@@ -116,7 +116,6 @@ export class ExtensionsEngine {
     }
   }
 
-  // ---- setup --------------------------------------------------------------
 
   /** A plugin for a browser tab's Scramjet frame. */
   createPlugin(tabId: number | null, options: Omit<FramePluginOptions, "tabId"> = {}): ExtensionsFramePlugin {
@@ -149,7 +148,7 @@ export class ExtensionsEngine {
             const ext = await loadExtension(this, meta);
             if (ext.enabled) void this.startBackground(ext);
           } catch (e) {
-            console.error(`[sapphire] failed to load stored extension ${meta.id}`, e);
+            console.error(`[chemical:extensions] failed to load stored extension ${meta.id}`, e);
           }
         }
         this.registry.notifyChange();
@@ -173,7 +172,6 @@ export class ExtensionsEngine {
     }, 50);
   }
 
-  // ---- install / uninstall ----------------------------------------------
 
   async installExtension(buffer: ArrayBuffer, filename = "extension.crx"): Promise<string> {
     const pkg = await unpackExtension(buffer, filename);
@@ -265,7 +263,6 @@ export class ExtensionsEngine {
     });
   }
 
-  // ---- frames ------------------------------------------------------------
 
   extensionUrl(extId: string, path = ""): string {
     return extensionUrl(extId, path);
@@ -282,7 +279,7 @@ export class ExtensionsEngine {
   }
 
   private requireController(): Controller {
-    if (!this.controller) throw new Error("sapphire: no Scramjet controller attached (pass `controller` or call attachController())");
+    if (!this.controller) throw new Error("chemical: no Scramjet controller attached (pass `controller` or call attachController())");
     return this.controller;
   }
 
@@ -325,9 +322,7 @@ export class ExtensionsEngine {
     this.popupFrames.delete(element);
     try {
       element.src = "about:blank";
-    } catch {
-      // ignore
-    }
+    } catch {}
   }
 
   getExtensionPopupPage(extId: string, tabId: number | null = null): string | null {
@@ -379,7 +374,6 @@ export class ExtensionsEngine {
     return this.mountExtensionPage(frame, extId, page, tabId, "tab");
   }
 
-  // ---- background / offscreen ----------------------------------------------
 
   private backgroundPath(ext: ExtensionState): string | null {
     const bg = ext.manifest.background;
@@ -401,7 +395,7 @@ export class ExtensionsEngine {
     ext.backgroundReady = new Promise<void>((r) => (resolveReady = r));
     (ext as ExtensionState & { resolveBackground?: () => void }).resolveBackground = resolveReady;
     const element = this.hiddenFrame();
-    element.name = `sapphire-background-${ext.id}`;
+    element.name = `chemical-background-${ext.id}`;
     const handle = this.createFrame(element, { kind: "background", tabId: null });
     ext.background = {
       element,
@@ -489,7 +483,6 @@ export class ExtensionsEngine {
     ext.offscreen = null;
   }
 
-  // ---- tabs (called by APIs) ----------------------------------------------
 
   async openTab(url: string, options: { active?: boolean; openerTabId?: number; popup?: boolean } = {}): Promise<number | null> {
     const active = options.active ?? true;
@@ -552,7 +545,7 @@ export class ExtensionsEngine {
     try {
       fn();
     } catch (e) {
-      console.error("[sapphire] host binding failed", e);
+      console.error("[chemical:extensions] host binding failed", e);
     }
   }
 
@@ -617,7 +610,6 @@ export class ExtensionsEngine {
     this.registry.dispatchAll("windows.onRemoved", [windowId]);
   }
 
-  // ---- tab groups (virtual; hosts don't have to render them) -------------
 
   groupIdForTab(tabId: number): number {
     for (const group of this.tabGroups.values()) if (group.tabIds.includes(tabId)) return group.id;
@@ -734,7 +726,6 @@ export class ExtensionsEngine {
     void tabId;
   }
 
-  // ---- script injection (scripting / tabs.executeScript) ---------------------
 
   private targetFrames(target: { tabId: number; frameIds?: number[]; documentIds?: string[]; allFrames?: boolean }) {
     const frames = this.registry.liveFrames(target.tabId);
@@ -822,7 +813,6 @@ export class ExtensionsEngine {
     await persistRegisteredScripts(this, ext.id);
   }
 
-  // ---- DNR ------------------------------------------------------------------
 
   async ensureRulesetsLoaded(ext: ExtensionState, ids: string[]): Promise<void> {
     for (const id of ids) {
@@ -848,7 +838,6 @@ export class ExtensionsEngine {
     for (const ctx of this.registry.contextsOf(ext.id)) refreshChromeApi(this, ctx);
   }
 
-  // ---- host UI → extensions ------------------------------------------------
 
   /** Toolbar button click: opens the popup if there is one, otherwise fires action.onClicked. */
   clickAction(extId: string, tabId: number | null = this.host.getActiveTabId?.() ?? null): "popup" | "clicked" | "disabled" | null {
@@ -1034,7 +1023,6 @@ export class ExtensionsEngine {
     this.scheduleChange();
   }
 
-  // ---- misc services used by APIs -------------------------------------------
 
   noteActivity(): void {
     this.lastActivity = Date.now();

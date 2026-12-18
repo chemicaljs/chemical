@@ -5,10 +5,6 @@ export interface CrxInfo {
   publicKey: Uint8Array | null;
 }
 
-export function crxToZip(buffer: ArrayBuffer): ArrayBuffer {
-  return parseCrx(buffer).zip;
-}
-
 export function parseCrx(buffer: ArrayBuffer): CrxInfo {
   const view = new DataView(buffer);
   if (buffer.byteLength < 12) return { zip: buffer, crxId: null, publicKey: null };
@@ -94,23 +90,6 @@ export async function extensionIdFromPublicKey(key: Uint8Array | string): Promis
 export async function extensionIdFromSeed(seed: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(seed)));
   return bytesToExtensionId(digest);
-}
-
-/** Kept for API compatibility with older hosts; not an a-p id. */
-export function generateExtensionId(seed: string): string {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) {
-    hash = (hash << 5) - hash + seed.charCodeAt(i);
-    hash |= 0;
-  }
-  const chars = "abcdefghijklmnopqrstuvwxyz";
-  let id = "";
-  let n = Math.abs(hash);
-  for (let i = 0; i < 32; i++) {
-    id += chars[n % 26];
-    n = Math.floor(n / 26) + i * 7;
-  }
-  return id.substring(0, 32);
 }
 
 const MIME_TYPES: Record<string, string> = {

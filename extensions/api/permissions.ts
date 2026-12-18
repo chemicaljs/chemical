@@ -15,10 +15,6 @@ export function declaredPermissions(ext: ExtensionState): { permissions: string[
   return { permissions: all.filter((p) => !isHostPattern(p)), origins };
 }
 
-export function hasPermission(ext: ExtensionState, permission: string): boolean {
-  return ext.grantedPermissions.has(permission);
-}
-
 /** Whether a granted origin pattern covers `pattern` (or a URL). */
 function originCovered(ext: ExtensionState, pattern: string): boolean {
   if (ext.grantedOrigins.has(pattern) || ext.grantedOrigins.has("<all_urls>")) return true;

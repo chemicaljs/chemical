@@ -80,11 +80,9 @@ function measureChildrenBounds(body, win) {
 function measurePopupInitial(iframe, bounds) {
   const doc = iframe?.contentDocument;
   const win = iframe?.contentWindow;
-  if (!doc?.documentElement || !doc.body || !win) return null;
-  if (doc.location?.href === "about:blank" && !hasRenderableContent(doc.body)) {
+  if (!doc?.documentElement || !win || !hasRenderableContent(doc.body)) {
     return null;
   }
-  if (!hasRenderableContent(doc.body)) return null;
 
   const html = doc.documentElement;
   const body = doc.body;
@@ -123,7 +121,11 @@ function measurePopupInitial(iframe, bounds) {
     if (html.scrollWidth > viewportW + 1) {
       rawWidth = html.scrollWidth;
     } else if (htmlRect.width > 16 && htmlRect.width < viewportW - 1) {
-      rawWidth = Math.max(htmlRect.width, html.scrollWidth);
+      // The page gave <html> its own width. Its scrollWidth is never less
+      // than the viewport, so it can't be used here: off-canvas panels
+      // (Dark Reader's settings drawers, for one) would size the popup to
+      // the maximum width.
+      rawWidth = htmlRect.width;
     } else if (
       bodyRect.width > 16 &&
       bodyRect.width + bodyMarginX < viewportW - 1
@@ -299,8 +301,6 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     self = this;
 
     this.scheme = normalizeScheme(scheme);
-    this.controller = controller;
-    this.userHost = host;
     this.onNavigate = onNavigate;
     this.onCreateTab = onCreateTab;
     this.onCloseTab = onCloseTab;
@@ -320,17 +320,11 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     this.popupMount = null;
   }
 
-  attachController(controller) {
-    super.attachController(controller);
-    return this;
-  }
-
   parseUrl(rawUrl) {
     if (!rawUrl) return null;
     const str = String(rawUrl).trim();
-    const customPrefix = `${this.scheme}://`;
 
-    if (str.toLowerCase().startsWith(customPrefix)) {
+    if (str.toLowerCase().startsWith(`${this.scheme}://`)) {
       try {
         const u = new URL(str);
         const extId = u.hostname.toLowerCase();
@@ -346,21 +340,14 @@ export class ExtensionsPlugin extends ExtensionsEngine {
       }
     }
 
-    const parsed = parseExtensionUrl(str);
-    if (!parsed) return null;
-    return {
-      extId: parsed.extId,
-      path: String(parsed.path ?? "").replace(/^\/+/, ""),
-      search: parsed.search ?? "",
-      hash: parsed.hash ?? "",
-    };
+    return parseExtensionUrl(str);
   }
 
   isExtensionUrl(rawUrl) {
     return Boolean(this.parseUrl(rawUrl));
   }
 
-  toDisplayUrl(rawUrl) {
+  displayUrl(rawUrl) {
     if (!rawUrl) return "";
     const str = String(rawUrl).trim();
     const parsed = this.parseUrl(str);
@@ -368,7 +355,7 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     return `${this.scheme}://${parsed.extId}/${parsed.path}${parsed.search}${parsed.hash}`;
   }
 
-  toProxyUrl(rawUrl) {
+  resolveUrl(rawUrl) {
     if (!rawUrl) return "";
     const str = String(rawUrl).trim();
     const parsed = this.parseUrl(str);
@@ -376,45 +363,24 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     return `${extensionUrl(parsed.extId, parsed.path)}${parsed.search}${parsed.hash}`;
   }
 
-  displayUrl(url) {
-    return this.toDisplayUrl(url);
-  }
-
-  resolveUrl(url) {
-    return this.toProxyUrl(url);
-  }
-
   getExtensionIcon(rawUrl) {
-    const parsed = this.parseUrl(rawUrl);
-    if (!parsed) return "";
-    const match = super
-      .getInstalledExtensions(this.activeTabId ?? null)
-      .find((ext) => ext.id === parsed.extId);
-    return match?.iconUrl || "";
+    const extId = this.parseUrl(rawUrl)?.extId;
+    if (!extId) return "";
+    return (
+      super.getInstalledExtensions().find((ext) => ext.id === extId)
+        ?.iconUrl || ""
+    );
   }
 
-  getInstalledExtensions(tabId = this.activeTabId) {
-    return super.getInstalledExtensions(tabId ?? null).map((ext) => ({
+  getInstalledExtensions(tabId) {
+    return super.getInstalledExtensions(tabId).map((ext) => ({
       ...ext,
-      optionsUrl: ext.optionsUrl ? this.toDisplayUrl(ext.optionsUrl) : null,
-      popupUrl: ext.popupUrl ? this.toDisplayUrl(ext.popupUrl) : null,
+      optionsUrl: ext.optionsUrl ? this.displayUrl(ext.optionsUrl) : null,
+      popupUrl: ext.popupUrl ? this.displayUrl(ext.popupUrl) : null,
     }));
   }
 
-  getPopupPage(extId, tabId = this.activeTabId) {
-    return this.getExtensionPopupPage(extId, tabId ?? null);
-  }
-
-  clickAction(extId, tabId = this.activeTabId) {
-    return super.clickAction(extId, tabId ?? null);
-  }
-
-  async mountPopup(frame, extId, tabId = this.activeTabId) {
-    await this.init();
-    return super.mountExtensionPopup(frame, extId, tabId ?? null);
-  }
-
-  async installExtension(buffer, filename = "extension.crx") {
+  async installExtension(buffer, filename) {
     await this.init();
     return super.installExtension(buffer, filename);
   }
@@ -446,24 +412,17 @@ export class ExtensionsPlugin extends ExtensionsEngine {
   bindPopupWindowClose(iframe, extId) {
     const closePopup = () => this.closePopup(extId);
     const patch = () => {
-      try {
-        const win = iframe.contentWindow;
-        if (!win) return;
-        for (const target of [win, win.Window?.prototype]) {
-          if (!target) continue;
-          try {
-            Object.defineProperty(target, "close", {
-              value: closePopup,
-              configurable: true,
-              writable: true,
-            });
-          } catch {
-            try {
-              target.close = closePopup;
-            } catch {}
-          }
-        }
-      } catch {}
+      const win = iframe.contentWindow;
+      for (const target of [win, win?.Window?.prototype]) {
+        if (!target) continue;
+        try {
+          Object.defineProperty(target, "close", {
+            value: closePopup,
+            configurable: true,
+            writable: true,
+          });
+        } catch {}
+      }
     };
 
     iframe.addEventListener("load", patch);
@@ -626,10 +585,7 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     if (!page) return false;
 
     await this.waitForController();
-    for (const id of [...this.popups.keys()]) {
-      if (id !== extId) this.closePopup(id);
-    }
-    this.closePopup(extId);
+    this.closeAllPopups();
 
     const customMount =
       typeof options.mount === "function" ? options.mount : this.popupMount;
@@ -645,9 +601,7 @@ export class ExtensionsPlugin extends ExtensionsEngine {
       };
       const ok = await this.mountExtensionPopup(iframe, extId, tid);
       if (!ok) {
-        try {
-          cleanup();
-        } catch {}
+        cleanup();
         iframe.remove();
         return false;
       }
@@ -859,19 +813,16 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     if (!entry) return;
     this.popups.delete(extId);
     const iframe =
-      entry.element?.tagName === "IFRAME"
+      entry.element.tagName === "IFRAME"
         ? entry.element
-        : (entry.element?.querySelector?.("iframe") ?? null);
+        : entry.element.querySelector("iframe");
     try {
-      this.unmountExtensionPopup(iframe ?? entry.element);
-    } catch {}
-    try {
+      if (iframe) this.unmountExtensionPopup(iframe);
       entry.cleanup?.();
-    } catch {}
-    try {
-      entry.element?.remove?.();
-    } catch {}
-    this.notifyPopupChange();
+    } finally {
+      entry.element.remove();
+      this.notifyPopupChange();
+    }
   }
 
   closeAllPopups() {
@@ -882,8 +833,9 @@ export class ExtensionsPlugin extends ExtensionsEngine {
 
   attachTabs(adapter) {
     this.tabsAdapter = adapter ?? null;
-    if (this.tabsAdapter?.activeId)
+    if (this.tabsAdapter?.activeId) {
       this.setActiveTab(this.tabsAdapter.activeId);
+    }
     return this;
   }
 
@@ -896,26 +848,18 @@ export class ExtensionsPlugin extends ExtensionsEngine {
     };
   }
 
-  registerFrame(element, info = {}) {
+  registerFrame(element, { chemicalTabId = null, ...info } = {}) {
     if (!element) return null;
 
-    const chemicalTabId =
-      info.chemicalTabId !== undefined
-        ? info.chemicalTabId
-        : (info.tabId ?? null);
-
-    let id = this.tabForElement.get(element);
-    if (
-      id === undefined &&
-      typeof chemicalTabId === "string" &&
-      chemicalTabId
-    ) {
-      id = this.chemicalTabIds.get(chemicalTabId);
-    }
-    if (id === undefined) id = this.nextTabId++;
+    const chemicalId =
+      typeof chemicalTabId === "string" && chemicalTabId ? chemicalTabId : null;
+    const id =
+      this.tabForElement.get(element) ??
+      (chemicalId && this.chemicalTabIds.get(chemicalId)) ??
+      this.nextTabId++;
 
     const existed = this.tabs.has(id);
-    const previous = this.tabs.get(id) ?? {};
+    const previous = this.tabs.get(id);
     const tab = {
       windowId: 1,
       kind: "tab",
@@ -924,85 +868,73 @@ export class ExtensionsPlugin extends ExtensionsEngine {
       favIconUrl: "",
       active: false,
       pinned: false,
-      actions: null,
       ...previous,
       ...info,
+      actions: info.actions ?? previous?.actions ?? null,
       id,
       element,
-      kind: info.kind ?? previous.kind ?? "tab",
-      actions: info.actions ?? previous.actions ?? null,
-      chemicalTabId:
-        typeof chemicalTabId === "string"
-          ? chemicalTabId
-          : (previous.chemicalTabId ?? null),
+      chemicalTabId: chemicalId ?? previous?.chemicalTabId ?? null,
     };
-    delete tab.tabId;
 
     this.tabs.set(id, tab);
     this.tabForElement.set(element, id);
-    if (typeof tab.chemicalTabId === "string" && tab.chemicalTabId) {
-      this.chemicalTabIds.set(tab.chemicalTabId, id);
-    }
+    if (tab.chemicalTabId) this.chemicalTabIds.set(tab.chemicalTabId, id);
 
     if (!existed) this.notifyTabCreated(id);
-    if (this.activeTabId === null || tab.active) this.setActiveTab(id);
+    // The tab strip may have told us which tab is active before its frame
+    // registered (restored sessions do), so honour that over first-come.
+    const adapterActive = this.tabsAdapter?.activeId;
+    const isAdapterActive =
+      adapterActive != null && tab.chemicalTabId === adapterActive;
+    if (this.activeTabId === null || tab.active || isAdapterActive) {
+      this.setActiveTab(id);
+    }
     return id;
   }
 
   setActiveTab(tabId) {
     const id = this.resolveTabId(tabId);
     if (id === null || this.activeTabId === id) return;
+    const previous = this.tabs.get(this.activeTabId);
+    if (previous) previous.active = false;
     const hadActive = this.activeTabId !== null;
-    if (hadActive) {
-      const prev = this.tabs.get(this.activeTabId);
-      if (prev) prev.active = false;
-    }
     this.activeTabId = id;
     const tab = this.tabs.get(id);
     if (tab) tab.active = true;
-    if (hadActive && this.popups.size) this.closeAllPopups();
+    if (hadActive) this.closeAllPopups();
     this.notifyTabActivated(id, tab?.windowId ?? 1);
   }
 
   unregisterFrame(elementOrTabId) {
-    let id = null;
-    if (typeof elementOrTabId === "number") id = elementOrTabId;
-    else if (elementOrTabId && typeof elementOrTabId === "object") {
-      id = this.tabForElement.get(elementOrTabId) ?? null;
-    } else {
-      id = this.resolveTabId(elementOrTabId);
-    }
-
+    const id = this.resolveTabId(elementOrTabId);
     if (id === null) return;
     const tab = this.tabs.get(id);
-    if (tab?.chemicalTabId) this.chemicalTabIds.delete(tab.chemicalTabId);
+    if (tab.chemicalTabId) this.chemicalTabIds.delete(tab.chemicalTabId);
     this.tabs.delete(id);
     if (this.activeTabId === id) this.activeTabId = null;
-    this.notifyTabRemoved(id, tab?.windowId ?? 1);
+    this.notifyTabRemoved(id, tab.windowId ?? 1);
     if (this.activeTabId === null && this.tabsAdapter?.activeId) {
       this.setActiveTab(this.tabsAdapter.activeId);
     }
   }
 
   updateFrame(elementOrTabId, changes = {}) {
-    let id = null;
-    if (elementOrTabId && typeof elementOrTabId === "object") {
-      id = this.tabForElement.get(elementOrTabId) ?? null;
-    } else {
-      id = this.resolveTabId(elementOrTabId);
-    }
-    if (id === null) return;
-    const tab = this.tabs.get(id);
+    const id = this.resolveTabId(elementOrTabId);
+    const tab = id === null ? null : this.tabs.get(id);
     if (!tab) return;
     const normalized =
       typeof changes.url === "string" && changes.url
-        ? { ...changes, url: this.toProxyUrl(changes.url) }
+        ? { ...changes, url: this.resolveUrl(changes.url) }
         : changes;
     Object.assign(tab, normalized);
     this.notifyTabUpdated(id, normalized);
   }
 
   resolveTabId(tabId) {
+    if (tabId && typeof tabId === "object") {
+      const id = this.tabForElement.get(tabId);
+      return this.tabs.has(id) ? id : null;
+    }
     if (typeof tabId === "number") return this.tabs.has(tabId) ? tabId : null;
     if (typeof tabId === "string") {
       const numeric = Number(tabId);
@@ -1014,8 +946,7 @@ export class ExtensionsPlugin extends ExtensionsEngine {
 
   chemicalIdFor(tabId) {
     const id = this.resolveTabId(tabId);
-    if (id === null) return tabId;
-    return this.tabs.get(id)?.chemicalTabId ?? tabId;
+    return (id !== null && this.tabs.get(id)?.chemicalTabId) || tabId;
   }
 
   tabIdForWindow(win) {
@@ -1052,12 +983,7 @@ export class ExtensionsPlugin extends ExtensionsEngine {
   }
 
   allTabs() {
-    const out = [];
-    for (const id of this.tabs.keys()) {
-      const info = this.tabInfo(id);
-      if (info) out.push(info);
-    }
-    return out;
+    return [...this.tabs.keys()].map((id) => this.tabInfo(id));
   }
 
   tabWindow(tabId) {
@@ -1069,79 +995,74 @@ export class ExtensionsPlugin extends ExtensionsEngine {
   }
 
   navigateTab(tabId, url) {
-    const displayUrl = this.toDisplayUrl(url);
-    const proxyUrl = this.toProxyUrl(url);
+    const displayUrl = this.displayUrl(url);
     if (this.tabsAdapter?.navigateTab) {
       this.tabsAdapter.navigateTab(this.chemicalIdFor(tabId), displayUrl);
       return;
     }
     if (this.onNavigate) return this.onNavigate(tabId, displayUrl);
     if (tabId === null) return this.createTab(displayUrl, { active: true });
+
     const tab = this.tabs.get(tabId);
     if (tab?.actions?.go) {
       tab.actions.go(displayUrl);
       return;
     }
-    const frame = tab?.element?.[Symbol.for("controller frame handle")];
+    const frame = this.controller?.frames?.find(
+      (f) => f.element === tab?.element,
+    );
+    if (frame) {
+      frame.go(this.resolveUrl(url));
+      return;
+    }
     try {
-      const frames = this.controller?.frames ?? [];
-      const match = frames.find((f) => f.element === tab?.element) ?? frame;
-      if (match?.go) return match.go(proxyUrl);
-    } catch {}
-    try {
-      if (tab?.element?.contentWindow) {
-        tab.element.contentWindow.location.href = proxyUrl;
-      }
+      tab.element.contentWindow.location.href = this.resolveUrl(url);
     } catch {}
   }
 
   async createTab(url, options = {}) {
-    if ((options.active ?? true) && this.popups.size) {
-      this.closeAllPopups();
+    const active = options.active ?? true;
+    if (active) this.closeAllPopups();
+    const displayUrl = this.displayUrl(url);
+
+    if (!this.tabsAdapter?.createTab) {
+      return (await this.onCreateTab?.(displayUrl, options)) ?? null;
     }
-    const displayUrl = this.toDisplayUrl(url);
-    const proxyUrl = this.toProxyUrl(url);
-    if (this.tabsAdapter?.createTab) {
-      const result = await this.tabsAdapter.createTab(displayUrl, options);
-      if (typeof result === "number") return result;
-      if (typeof result === "string" && result) {
-        let id = this.chemicalTabIds.get(result);
-        if (id === undefined) {
-          id = this.nextTabId++;
-          this.chemicalTabIds.set(result, id);
-          this.tabs.set(id, {
-            id,
-            windowId: 1,
-            kind: "tab",
-            element: null,
-            url: proxyUrl,
-            title: "",
-            favIconUrl: "",
-            active: Boolean(options.active ?? true),
-            pinned: Boolean(options.pinned ?? false),
-            status: proxyUrl ? "loading" : "complete",
-            actions: null,
-            chemicalTabId: result,
-          });
-          this.notifyTabCreated(id);
-          if (options.active ?? true) this.setActiveTab(id);
-        }
-        return id;
-      }
-      return null;
-    }
-    if (this.onCreateTab) {
-      const id = await this.onCreateTab(displayUrl, options);
-      if (id !== null && id !== undefined) return id;
-    }
-    return null;
+
+    const result = await this.tabsAdapter.createTab(displayUrl, options);
+    if (typeof result === "number") return result;
+    if (typeof result !== "string" || !result) return null;
+
+    let id = this.chemicalTabIds.get(result);
+    if (id !== undefined) return id;
+
+    id = this.nextTabId++;
+    const proxyUrl = this.resolveUrl(url);
+    this.chemicalTabIds.set(result, id);
+    this.tabs.set(id, {
+      id,
+      windowId: 1,
+      kind: "tab",
+      element: null,
+      url: proxyUrl,
+      title: "",
+      favIconUrl: "",
+      active,
+      pinned: Boolean(options.pinned),
+      status: proxyUrl ? "loading" : "complete",
+      actions: null,
+      chemicalTabId: result,
+    });
+    this.notifyTabCreated(id);
+    if (active) this.setActiveTab(id);
+    return id;
   }
 
   closeTab(tabId) {
     if (this.tabsAdapter?.closeTab) {
       return this.tabsAdapter.closeTab(this.chemicalIdFor(tabId));
     }
-    if (this.onCloseTab) return this.onCloseTab(tabId);
+    return this.onCloseTab?.(tabId);
   }
 
   reloadTab(tabId) {
@@ -1149,18 +1070,15 @@ export class ExtensionsPlugin extends ExtensionsEngine {
       return this.tabsAdapter.reloadTab(this.chemicalIdFor(tabId));
     }
     if (this.onReloadTab) return this.onReloadTab(tabId);
-    const tab = this.tabs.get(tabId);
-    if (tab?.actions?.reload) {
-      tab.actions.reload();
-      return;
-    }
+    const actions = this.tabs.get(tabId)?.actions;
+    if (actions?.reload) return actions.reload();
     try {
-      this.tabWindow(tabId)?.location?.reload?.();
+      this.tabWindow(tabId)?.location.reload();
     } catch {}
   }
 
   activateTab(tabId) {
-    if (this.popups.size) this.closeAllPopups();
+    this.closeAllPopups();
     if (this.tabsAdapter?.activateTab) {
       return this.tabsAdapter.activateTab(this.chemicalIdFor(tabId));
     }
@@ -1169,30 +1087,22 @@ export class ExtensionsPlugin extends ExtensionsEngine {
   }
 
   goBack(tabId) {
-    if (this.tabsAdapter?.goBack) {
-      return this.tabsAdapter.goBack(this.chemicalIdFor(tabId));
-    }
-    const tab = this.tabs.get(tabId);
-    if (tab?.actions?.back) {
-      tab.actions.back();
-      return;
-    }
-    try {
-      this.tabWindow(tabId)?.history?.back?.();
-    } catch {}
+    this.historyStep(tabId, -1);
   }
 
   goForward(tabId) {
-    if (this.tabsAdapter?.goForward) {
-      return this.tabsAdapter.goForward(this.chemicalIdFor(tabId));
+    this.historyStep(tabId, 1);
+  }
+
+  historyStep(tabId, delta) {
+    const adapterMethod = delta < 0 ? "goBack" : "goForward";
+    if (this.tabsAdapter?.[adapterMethod]) {
+      return this.tabsAdapter[adapterMethod](this.chemicalIdFor(tabId));
     }
-    const tab = this.tabs.get(tabId);
-    if (tab?.actions?.forward) {
-      tab.actions.forward();
-      return;
-    }
+    const action = this.tabs.get(tabId)?.actions?.[delta < 0 ? "back" : "forward"];
+    if (action) return action();
     try {
-      this.tabWindow(tabId)?.history?.forward?.();
+      this.tabWindow(tabId)?.history.go(delta);
     } catch {}
   }
 }

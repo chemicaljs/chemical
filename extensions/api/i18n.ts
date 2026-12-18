@@ -37,7 +37,7 @@ export async function loadLocales(ext: ExtensionState): Promise<void> {
     try {
       ext.locales.set(locale, lowerKeys(JSON.parse(text.replace(/^﻿/, ""))));
     } catch (e) {
-      console.warn(`[sapphire] ${ext.manifest.name}: bad messages.json for ${locale}`, e);
+      console.warn(`[chemical:extensions] ${ext.manifest.name}: bad messages.json for ${locale}`, e);
     }
   }
   ext.uiLocale = uiLocaleFor(locales, ext.manifest.default_locale);

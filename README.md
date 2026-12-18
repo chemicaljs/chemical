@@ -4,8 +4,9 @@ Easily create your own web proxy with no experience required. V3 uses Scramjet a
 
 ## Browser extensions
 
-Chemical ships first-class Chrome-extension support, built on [Sapphire](https://github.com/x8rr/sapphire)
-(inlined in `src`, a Scramjet plugin that emulates the `chrome.*` extension APIs inside proxied frames).
+Chemical can run Chrome extensions inside proxied frames by emulating the `chrome.*` extension APIs.
+The engine lives in `extensions/` and is based on [Sapphire](https://github.com/x8rr/sapphire) by x8rr,
+carbon06 and decayed.
 
 Enable it on `<Chemical>` and every frame created through `chemical.createFrame` (including `<Frame>`
 and `<TabFrame>`) automatically gets extension support:
@@ -13,7 +14,7 @@ and `<TabFrame>`) automatically gets extension support:
 ```svelte
 <Chemical extensions ... />
 <!-- or pass options / your own instance: -->
-<Chemical extensions={{ host: { /* SapphireHostBindings overrides */ } }} ... />
+<Chemical extensions={{ host: { /* ExtensionsHostBindings overrides */ } }} ... />
 ```
 
 ```js
@@ -42,29 +43,57 @@ instead of telling you to switch browsers. The store's privileged
 engine, so "Add to Chrome" downloads the CRX from the Web Store and installs it
 locally.
 
-Per-frame control and host wiring are available without the `<Chemical>` `extensions` prop:
+Extensions are not isolated the way they are in Chrome. Their pages and
+background scripts run on your app's own origin, so an installed extension can
+read the app's storage (browsing history included), the other extensions' files
+and every proxied frame. CRX signatures are not verified. Only install
+extensions you trust.
+
+Without `<Chemical>`, create the plugin yourself and register each iframe before creating its Scramjet frame:
 
 ```js
 import { ExtensionsPlugin } from "chemicaljs/ExtensionsPlugin";
 
 const extensions = new ExtensionsPlugin({
-  // controller passed here or via extensions.attachController(controller)
   onNavigate: (tabId, url) => navigateMyTab(tabId, url),
   onCreateTab: (url, { active }) => openMyTab(url, active), // return its tab id
 });
 extensions.attachController(controller);
 await extensions.init();
 
-const tabId = extensions.registerFrame(iframeEl);
-controller.createFrame(iframeEl, { plugins: [extensions.pluginFor(tabId)] });
-extensions.setActiveTab(tabId);
-extensions.unregisterFrame(iframeEl);
+const { plugin, cleanup } = extensions.createFramePlugin(iframeEl);
+controller.createFrame(iframeEl, { plugins: [plugin] });
+// when the iframe goes away
+cleanup();
 ```
 
-`ExtensionsPlugin` re-exports Sapphire's pieces (`Sapphire`, `SapphirePlugin`, `SapphireContentScriptPlugin`,
-`matchPattern`, `extensionUrl`, …) for hosts that need the underlying APIs. They are also available directly
-as `chemicaljs/sapphire`. When using it standalone, load your Scramjet controller's
-`controller.api.js` before importing.
+## Devtools
+
+`<Frame devtools>` (and the `devtools` prop on `<Tabs>`) opens a [Chii](https://github.com/liriliri/chii)
+devtools panel next to the page. Install the optional peer dependencies to use it; Chemical's server and
+Vite plugin serve their assets at `/chii/` and `/chobitsu/`:
+
+```bash
+pnpm add chii chobitsu
+```
+
+While devtools are attached, the page's Content-Security-Policy header is
+dropped for that document so console expressions work on sites that forbid
+`eval`, as they do in Chrome's own DevTools.
+
+## Internal pages
+
+`InternalUrlsPlugin` serves `internal://` pages. HTML routes render in an
+unsandboxed `srcdoc` iframe on your app's origin, so escape anything you put
+into `html` from `params` or `searchParams`: unescaped input there is an XSS on
+the whole app.
+
+## Adblock
+
+`adblock` on `<Chemical>` or `<Frame>` accepts `true` (the bundled HaGeZi list), a raw ruleset string or
+array, an options object (`{ rawRulesets, extraRulesets, includeDefault, onBlock, ... }`), a plugin
+instance, or a function `({ chemical, AdblockPlugin }) => plugin`. The bundled list is loaded on demand
+and shared by every frame.
 
 ## Docs
 

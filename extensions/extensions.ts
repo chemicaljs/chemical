@@ -116,7 +116,7 @@ export async function loadRuleset(ext: ExtensionState, id: string): Promise<bool
     const rules = JSON.parse(text) as DNRRule[];
     ext.dnr.rulesets.set(id, Array.isArray(rules) ? rules : []);
   } catch (e) {
-    console.warn(`[sapphire] ${ext.manifest.name}: failed to parse rule set ${resource.path}`, e);
+    console.warn(`[chemical:extensions] ${ext.manifest.name}: failed to parse rule set ${resource.path}`, e);
     ext.dnr.rulesets.set(id, []);
   }
   return true;

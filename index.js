@@ -1,34 +1,79 @@
 import { bootstrap } from "@mercuryworkshop/proxy-bootstrap";
-import { build } from "esbuild";
 import express from "express";
 import fs from "node:fs";
 import http from "node:http";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+const require = createRequire(import.meta.url);
 const swPath = fileURLToPath(new URL("./sw.js", import.meta.url));
-const swRouterEntry = fileURLToPath(
-  new URL("./extensions/router/swEntry.ts", import.meta.url),
-);
-let swRouterPromise = null;
 
-function getSwRouterCode() {
-  if (!swRouterPromise) {
-    swRouterPromise = build({
-      entryPoints: [swRouterEntry],
-      bundle: true,
-      write: false,
-      format: "iife",
-      platform: "browser",
-      target: "es2022",
-    })
-      .then((result) => result.outputFiles[0].contents)
-      .catch((err) => {
-        swRouterPromise = null;
-        throw err;
-      });
+function resolveOptional(id) {
+  try {
+    return require.resolve(id);
+  } catch {
+    return null;
   }
-  return swRouterPromise;
+}
+
+const chobitsuPath = resolveOptional("chobitsu");
+const chiiPackage = resolveOptional("chii/package.json");
+const chiiDir = chiiPackage
+  ? path.join(path.dirname(chiiPackage), "public", "front_end")
+  : null;
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".avif": "image/avif",
+  ".wasm": "application/wasm",
+  ".woff2": "font/woff2",
+};
+
+function sendFile(res, filePath) {
+  fs.stat(filePath, (err, stat) => {
+    if (err || !stat.isFile()) {
+      res.statusCode = 404;
+      res.end("Not found");
+      return;
+    }
+    const type = MIME_TYPES[path.extname(filePath).toLowerCase()];
+    res.setHeader("Content-Type", type || "application/octet-stream");
+    fs.createReadStream(filePath).pipe(res);
+  });
+}
+
+function serveDevtools(pathname, res) {
+  if (pathname === "/chobitsu/chobitsu.js" && chobitsuPath) {
+    sendFile(res, chobitsuPath);
+    return true;
+  }
+  if (!chiiDir || (pathname !== "/chii" && !pathname.startsWith("/chii/"))) {
+    return false;
+  }
+  let rel;
+  try {
+    rel = decodeURIComponent(pathname.slice("/chii".length));
+  } catch {
+    rel = "";
+  }
+  const filePath = path.resolve(
+    chiiDir,
+    rel.replace(/^\/+/, "") || "chii_app.html",
+  );
+  if (!filePath.startsWith(chiiDir + path.sep)) {
+    res.statusCode = 403;
+    res.end("Forbidden");
+    return true;
+  }
+  sendFile(res, filePath);
+  return true;
 }
 
 const bootstrapConfig = {
@@ -40,34 +85,15 @@ const bootstrapConfig = {
 async function createProxyHandlers() {
   const { routeRequest, routeUpgrade } = await bootstrap(bootstrapConfig);
 
-  async function middleware(req, res, next) {
-    const pathname = req.url?.split("?")[0];
-
-    if (pathname === "/chemical-extensions-sw.js") {
-      try {
-        const code = await getSwRouterCode();
-        res.setHeader("Content-Type", "application/javascript; charset=utf-8");
-        res.end(code);
-      } catch {
-        res.statusCode = 500;
-        res.end("Chemical extension service-worker router could not be built");
-      }
-      return;
-    }
+  function middleware(req, res, next) {
+    const pathname = req.url?.split("?")[0] ?? "";
 
     if (pathname === "/sw.js") {
-      fs.readFile(swPath, (err, data) => {
-        if (err) {
-          res.statusCode = 404;
-          res.end("Service Worker not found");
-          return;
-        }
-        res.setHeader("Content-Type", "application/javascript; charset=utf-8");
-        res.end(data);
-      });
+      sendFile(res, swPath);
       return;
     }
 
+    if (serveDevtools(pathname, res)) return;
     if (routeRequest(req, res)) return;
     next();
   }

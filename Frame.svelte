@@ -1,6 +1,5 @@
 <script>
   import { getContext, untrack } from "svelte";
-  import blacklistText from "./blacklist.txt?raw";
   import {
     ChiiPlugin,
     createChiiBridge,
@@ -62,13 +61,13 @@
   function toDisplayUrl(rawUrl) {
     if (!rawUrl) return "";
     const str = String(rawUrl);
-    return getExtensionManager()?.toDisplayUrl?.(str) ?? str;
+    return getExtensionManager()?.displayUrl?.(str) ?? str;
   }
 
   function toFrameUrl(rawUrl) {
     if (!rawUrl) return "";
     const str = String(rawUrl);
-    return getExtensionManager()?.toProxyUrl?.(str) ?? str;
+    return getExtensionManager()?.resolveUrl?.(str) ?? str;
   }
 
   function isExtensionUrl(rawUrl) {
@@ -280,7 +279,7 @@
 
     const extManager = getExtensionManager();
     if (extManager?.isExtensionUrl?.(raw)) {
-      return extManager.toDisplayUrl(raw);
+      return extManager.displayUrl(raw);
     }
 
     if (
@@ -290,7 +289,11 @@
     }
 
     const { autoHttps: https = false, searchEngine: engine } = options;
-    if (https && raw.includes(".") && !raw.includes(" ")) {
+    const looksLikeHost = raw.includes(".") && !/\s/.test(raw);
+    // Without a search engine there is nothing else to do with a bare
+    // host, and handing it to the frame as-is would resolve it as a
+    // relative URL against the app's own origin.
+    if (looksLikeHost && (https || !engine)) {
       return "https://" + raw;
     }
     return engine ? engine.replace("%s", encodeURIComponent(raw)) : raw;
@@ -304,20 +307,11 @@
     if (typeof config === "function") {
       return typeof config.prototype?.install === "function"
         ? new config()
-        : config({
-            chemical: chem,
-            defaultRuleset: blacklistText,
-            AdblockPlugin,
-          });
+        : config({ chemical: chem, AdblockPlugin });
     }
 
-    if (typeof config === "object" && typeof config.install === "function") {
-      return config;
-    }
-
-    if (config === true) {
-      return new AdblockPlugin({ rawRulesets: [blacklistText] });
-    }
+    if (typeof config.install === "function") return config;
+    if (config === true) return new AdblockPlugin({ defaultRules: true });
 
     if (typeof config === "string" || Array.isArray(config)) {
       const rawRulesets = [config].flat().filter(Boolean);
@@ -332,12 +326,11 @@
       ...rest
     } = config;
 
-    const rulesets = [
-      ...(includeDefault ? [blacklistText] : []),
-      ...[rawRulesets, extraRulesets].flat().filter(Boolean),
-    ];
-
-    return new Plugin({ ...rest, rawRulesets: rulesets });
+    return new Plugin({
+      ...rest,
+      defaultRules: includeDefault,
+      rawRulesets: [rawRulesets, extraRulesets].flat().filter(Boolean),
+    });
   }
 
   function unrewriteProxyUrl(candidate, client, activeFrame) {
@@ -425,7 +418,7 @@
 
       if (!linkhandler) {
         if (resolved) go(resolved);
-        return win;
+        return null;
       }
 
       const handle = linkhandler(resolved);

@@ -1,6 +1,6 @@
 {
   "name": "chemicaljs",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "description": "Easily create your own web proxy with no experience required.",
   "author": "Nebelung",
   "license": "AGPL-3.0-only",
@@ -12,18 +12,19 @@
   "main": "index.js",
   "files": [
     "index.js",
+    "sw.js",
     "Chemical.svelte",
     "Frame.svelte",
     "Autocomplete.svelte",
     "tabs/",
     "searchEngines.js",
     "AdblockPlugin.js",
-    "sw.js",
-    "blacklist.txt",
+    "InternalUrlsPlugin.js",
+    "WebStorePlugin.js",
     "ExtensionsPlugin.js",
+    "ChiiPlugin.js",
     "extensions/",
-    "tsconfig.json",
-    "tsconfig.worker.json"
+    "blacklist.txt"
   ],
   "exports": {
     ".": "./index.js",
@@ -37,14 +38,13 @@
     "./InternalUrlsPlugin": "./InternalUrlsPlugin.js",
     "./WebStorePlugin": "./WebStorePlugin.js",
     "./ExtensionsPlugin": "./ExtensionsPlugin.js",
-    "./ChiiPlugin": "./ChiiPlugin.js",
-    "./vite": "./vite.js"
+    "./ChiiPlugin": "./ChiiPlugin.js"
   },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "start": "node dev/server.js",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
+    "typecheck": "tsc --noEmit",
     "fetch-adblock": "curl -o blacklist.txt https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt"
   },
   "devEngines": {
@@ -59,24 +59,31 @@
     "@mercuryworkshop/epoxy-transport": "^3.0.2",
     "@mercuryworkshop/libcurl-transport": "^2.0.6",
     "@mercuryworkshop/proxy-bootstrap": "^0.0.5",
-    "@mercuryworkshop/scramjet": "2.1.0",
-    "@mercuryworkshop/scramjet-controller": "^0.1.0",
-    "@mercuryworkshop/scramjet-utils": "^0.0.3",
-    "esbuild": "^0.28.2",
+    "@mercuryworkshop/scramjet": "3.0.0-alpha.1",
+    "@mercuryworkshop/scramjet-controller": "0.2.0-alpha.1",
+    "@mercuryworkshop/scramjet-utils": "0.2.0-alpha.1",
     "express": "^5.3.0",
-    "jszip": "^3.10.1",
-    "mathjs": "^15.2.0"
+    "jszip": "^3.10.2",
+    "mathjs": "^15.3.0"
   },
   "peerDependencies": {
-    "svelte": "^5.56.1"
+    "svelte": "^5.56.1",
+    "chii": "^1.15.5",
+    "chobitsu": "^1.8.6"
   },
   "devDependencies": {
-    "@mercuryworkshop/wisp-js": "^0.5.4",
-    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "chii": "^1.15.5",
     "chobitsu": "^1.8.6",
-    "playwright-core": "^1.61.1",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8"
+    "vite": "^8.4.4"
+  },
+  "peerDependenciesMeta": {
+    "chii": {
+      "optional": true
+    },
+    "chobitsu": {
+      "optional": true
+    }
   }
 }

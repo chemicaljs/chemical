@@ -30,7 +30,7 @@ interface RequestState {
   watched: boolean;
 }
 
-export const BLOCKED_HEADER = "x-sapphire-blocked";
+export const BLOCKED_HEADER = "x-chemical-blocked";
 export const GENERATED_BACKGROUND = "_generated_background_page.html";
 
 const states = new WeakMap<object, RequestState>();

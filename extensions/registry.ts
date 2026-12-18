@@ -246,12 +246,11 @@ export class ExtensionRegistry {
       try {
         cb();
       } catch (e) {
-        console.error("[sapphire] change listener threw", e);
+        console.error("[chemical:extensions] change listener threw", e);
       }
     }
   }
 
-  // ---- contexts ----------------------------------------------------------
 
   createContext(init: Omit<ExtensionContext, "id" | "events" | "alive" | "lastError" | "lastErrorChecked" | "chrome" | "ports" | "cleanup">): ExtensionContext {
     const ctx: ExtensionContext = {
@@ -290,17 +289,13 @@ export class ExtensionRegistry {
     for (const port of [...ctx.ports]) {
       try {
         port.disconnectFromRemote();
-      } catch {
-        // ignore
-      }
+      } catch {}
     }
     ctx.ports.clear();
     for (const fn of ctx.cleanup) {
       try {
         fn();
-      } catch {
-        // ignore
-      }
+      } catch {}
     }
     ctx.events.clear();
   }
@@ -334,7 +329,6 @@ export class ExtensionRegistry {
     for (const ext of this.extensions.values()) this.dispatch(ext.id, event, args);
   }
 
-  // ---- tabs --------------------------------------------------------------
 
   tab(tabId: number): TabState {
     let tab = this.tabs.get(tabId);

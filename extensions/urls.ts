@@ -5,9 +5,8 @@
 // injected extension iframes, and `fetch(getURL(...))` all flow through the
 // proxy, where ExtensionsEngine's fetch hook answers them from IndexedDB. `.invalid` is
 // reserved (RFC 2606): if a request ever escaped the hook it cannot resolve.
-import { EXTENSION_PATH_PREFIX } from "./urlScheme";
 
-let hostSuffix = "sapphire-extension.invalid";
+let hostSuffix = "chemical-extension.invalid";
 
 export function setExtensionHostSuffix(suffix: string): void {
   hostSuffix = suffix.replace(/^\.+/, "");
@@ -42,9 +41,8 @@ export interface ParsedExtensionUrl {
 }
 
 /**
- * Recognises every spelling an extension URL can arrive in: the alias origin,
- * a literal chrome-extension:// URL (hard-coded strings, `tabs.create`), and the
- * legacy `/~/sx/<id>/` host path from older ExtensionsEngine versions.
+ * Recognises every spelling an extension URL can arrive in: the alias origin
+ * and a literal chrome-extension:// URL (hard-coded strings, `tabs.create`).
  */
 export function parseExtensionUrl(input: string | URL, base?: string): ParsedExtensionUrl | null {
   let url: URL;
@@ -67,16 +65,11 @@ export function parseExtensionUrl(input: string | URL, base?: string): ParsedExt
   if (url.protocol === "https:" || url.protocol === "http:") {
     const extId = isExtensionHost(url.hostname);
     if (extId) return { extId, path: decode(url.pathname.replace(/^\/+/, "")), search: url.search, hash: url.hash };
-    if (globalThis.location && url.origin === globalThis.location.origin && url.pathname.startsWith(EXTENSION_PATH_PREFIX)) {
-      const rest = url.pathname.slice(EXTENSION_PATH_PREFIX.length);
-      const slash = rest.indexOf("/");
-      if (slash > 0) return { extId: rest.slice(0, slash), path: decode(rest.slice(slash + 1)), search: url.search, hash: url.hash };
-    }
   }
   return null;
 }
 
-/** chrome-extension:// (or legacy) URL → alias URL. Anything else is returned unchanged. */
+/** chrome-extension:// URL → alias URL. Anything else is returned unchanged. */
 export function normalizeExtensionUrl(input: string, base?: string): string {
   const parsed = parseExtensionUrl(input, base);
   if (!parsed) return input;

@@ -169,25 +169,6 @@ export function asyncApi<A extends unknown[]>(
   };
 }
 
-/** Synchronous API that also accepts (and invokes) an optional trailing callback. */
-export function syncApi<A extends unknown[]>(ctx: ExtensionContext, impl: (...args: A) => unknown): (...args: unknown[]) => unknown {
-  return function extensionSyncApi(...args: unknown[]) {
-    let cb: ((...a: unknown[]) => unknown) | undefined;
-    if (args.length && typeof args[args.length - 1] === "function") cb = args.pop() as typeof cb;
-    let result: unknown;
-    try {
-      result = impl(...(args as A));
-    } catch (e) {
-      const message = errorMessage(e);
-      if (cb) invokeCallbackWithError(ctx, cb, message);
-      else reportListenerError(ctx, domainError(ctx, e));
-      return undefined;
-    }
-    if (cb) queueMicrotask(() => invokeCallback(ctx, cb!, []));
-    return toRealm(ctx, result);
-  };
-}
-
 export function lastErrorGetter(ctx: ExtensionContext) {
   return {
     get() {

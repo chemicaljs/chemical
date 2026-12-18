@@ -7,7 +7,7 @@ export const NO_RECEIVER = "Could not establish connection. Receiving end does n
 export const PORT_CLOSED = "The message port closed before a response was received.";
 
 /** Resolved value of a one-time message whose receivers never answered. */
-export const NO_RESPONSE: unique symbol = Symbol("sapphire.noResponse");
+export const NO_RESPONSE: unique symbol = Symbol("chemical.noResponse");
 
 export interface MessageSender {
   id?: string;
@@ -96,7 +96,6 @@ export function deliverMessage(
   });
 }
 
-// ---- long-lived ports -------------------------------------------------------
 
 export class PortSide implements PortEnd {
   readonly onMessage: ChromeEvent;

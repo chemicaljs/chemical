@@ -70,12 +70,6 @@ export class PackageFiles {
     await this.preload(files.filter(test));
   }
 
-  async blobUrl(path: string): Promise<string | null> {
-    const ab = await this.read(path);
-    if (!ab) return null;
-    return URL.createObjectURL(new Blob([ab], { type: guessMime(path) }));
-  }
-
   async dataUrl(path: string): Promise<string | null> {
     const ab = await this.read(path);
     if (!ab) return null;

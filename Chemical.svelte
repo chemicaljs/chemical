@@ -1,7 +1,4 @@
 <script>
-  import EpoxyTransport from "@mercuryworkshop/epoxy-transport";
-  import LibcurlClient from "@mercuryworkshop/libcurl-transport";
-  import { evaluate } from "mathjs";
   import { ChiiPlugin } from "./ChiiPlugin.js";
   import { InternalUrlsPlugin } from "./InternalUrlsPlugin.js";
 
@@ -22,16 +19,7 @@
     extensions: extensionsProp = false,
   } = $props();
 
-  let defaultConfig;
-  let Controller;
-  let ManagedPlugin;
-  let HttpCachePlugin;
-  let UrlWatcherPlugin;
-  let CatchEscapedLinksPlugin;
-  let EventHandlerPlugin;
-  let LinkHandlerPlugin;
-  let AdblockPlugin;
-  let ExtensionsPlugin;
+  export const plugins = { InternalUrlsPlugin, ChiiPlugin };
 
   let controller;
   let scramjetLoaded = $state(false);
@@ -43,15 +31,15 @@
   let tabsAdapter = null;
   let bootPromise = null;
 
+  const transports = {
+    epoxy: () => import("@mercuryworkshop/epoxy-transport"),
+    libcurl: () => import("@mercuryworkshop/libcurl-transport"),
+  };
+
   async function createTransport(kind = transport, wispUrl = wisp) {
-    let instance;
-    if (kind === "epoxy") {
-      instance = new EpoxyTransport({ wisp: wispUrl });
-    } else if (kind === "libcurl") {
-      instance = new LibcurlClient({ wisp: wispUrl });
-    } else {
-      throw new Error(`Invalid transport: ${kind}`);
-    }
+    if (!transports[kind]) throw new Error(`Invalid transport: ${kind}`);
+    const { default: Transport } = await transports[kind]();
+    const instance = new Transport({ wisp: wispUrl });
     await instance.init();
     return instance;
   }
@@ -84,30 +72,34 @@
       extensionsProp ? import("./ExtensionsPlugin.js") : Promise.resolve(null),
     ]);
 
-    ({ defaultConfig } = scramjetMod);
-    ({ Controller } = controllerMod);
-    ({
+    const {
       HttpCachePlugin,
       UrlWatcherPlugin,
       CatchEscapedLinksPlugin,
       EventHandlerPlugin,
       LinkHandlerPlugin,
-    } = utilsMod);
-    ({ AdblockPlugin } = adblockMod);
-    if (extensionsMod) ({ ExtensionsPlugin } = extensionsMod);
-
-    ManagedPlugin =
-      controllerMod.ManagedPlugin ??
-      utilsMod.ManagedPlugin ??
-      Object.getPrototypeOf(EventHandlerPlugin);
+    } = utilsMod;
+    Object.assign(plugins, {
+      ManagedPlugin:
+        controllerMod.ManagedPlugin ??
+        utilsMod.ManagedPlugin ??
+        Object.getPrototypeOf(EventHandlerPlugin),
+      HttpCachePlugin,
+      UrlWatcherPlugin,
+      CatchEscapedLinksPlugin,
+      EventHandlerPlugin,
+      LinkHandlerPlugin,
+      AdblockPlugin: adblockMod.AdblockPlugin,
+      ExtensionsPlugin: extensionsMod?.ExtensionsPlugin,
+    });
 
     const serviceworker =
       navigator.serviceWorker.controller ?? registration.active;
 
-    controller = new Controller({
+    controller = new controllerMod.Controller({
       serviceworker,
       transport: initialTransport,
-      scramjetConfig: defaultConfig,
+      scramjetConfig: scramjetMod.defaultConfig,
     });
 
     await controller.wait();
@@ -117,28 +109,21 @@
   }
 
   async function setupExtensions() {
-    let plugin = null;
-    if (extensionsProp?.createFramePlugin) {
-      plugin = extensionsProp;
-    } else if (extensionsProp === true && ExtensionsPlugin) {
-      plugin = new ExtensionsPlugin();
-    } else if (
-      typeof extensionsProp === "object" &&
-      extensionsProp &&
-      ExtensionsPlugin
-    ) {
-      plugin = new ExtensionsPlugin(extensionsProp);
-    }
+    const { ExtensionsPlugin } = plugins;
+    const plugin = extensionsProp?.createFramePlugin
+      ? extensionsProp
+      : extensionsProp
+        ? new ExtensionsPlugin(extensionsProp === true ? {} : extensionsProp)
+        : null;
 
     extensionsPlugin = plugin;
-    if (plugin) {
-      plugin.attachTabs?.(tabsAdapter);
-      plugin.attachController(controller);
-      try {
-        await plugin.init();
-      } catch (err) {
-        console.error("Extension initialization error", err);
-      }
+    if (!plugin) return;
+    plugin.attachTabs?.(tabsAdapter);
+    plugin.attachController(controller);
+    try {
+      await plugin.init();
+    } catch (err) {
+      console.error("Extension initialization error", err);
     }
   }
 
@@ -189,39 +174,6 @@
     };
   });
 
-  export const plugins = {
-    get ManagedPlugin() {
-      return ManagedPlugin;
-    },
-    get HttpCachePlugin() {
-      return HttpCachePlugin;
-    },
-    get UrlWatcherPlugin() {
-      return UrlWatcherPlugin;
-    },
-    get CatchEscapedLinksPlugin() {
-      return CatchEscapedLinksPlugin;
-    },
-    get EventHandlerPlugin() {
-      return EventHandlerPlugin;
-    },
-    get LinkHandlerPlugin() {
-      return LinkHandlerPlugin;
-    },
-    get AdblockPlugin() {
-      return AdblockPlugin;
-    },
-    get InternalUrlsPlugin() {
-      return InternalUrlsPlugin;
-    },
-    get ExtensionsPlugin() {
-      return ExtensionsPlugin;
-    },
-    get ChiiPlugin() {
-      return ChiiPlugin;
-    },
-  };
-
   export const defaults = {
     get plugins() {
       return defaultPlugins;
@@ -237,6 +189,7 @@
   export { extensionsPlugin as extensions };
 
   export function createPlugin({ name, dependencies = [], install }) {
+    const { ManagedPlugin } = plugins;
     if (!ManagedPlugin) throw new Error("Chemical is not ready yet");
 
     const plugin = new ManagedPlugin(name, dependencies);
@@ -274,7 +227,7 @@
         }
       } else if (typeof entry === "object") {
         const isManaged =
-          (ManagedPlugin && entry instanceof ManagedPlugin) ||
+          (plugins.ManagedPlugin && entry instanceof plugins.ManagedPlugin) ||
           typeof entry.tap === "function";
         resolved.push(
           !isManaged && typeof entry.install === "function"
@@ -305,7 +258,8 @@
 
     for (const plugin of all) {
       const isEventHandler =
-        (EventHandlerPlugin && plugin instanceof EventHandlerPlugin) ||
+        (plugins.EventHandlerPlugin &&
+          plugin instanceof plugins.EventHandlerPlugin) ||
         plugin?.name === "event-handler";
 
       if (isEventHandler) {
@@ -362,15 +316,9 @@
   }
 
   export function fetch(...args) {
-    if (!controller?.transport) {
-      throw new Error("Chemical is not ready yet");
-    }
-    if (transport === "epoxy") {
-      return controller.transport.client.fetch(...args);
-    }
-    if (transport === "libcurl") {
-      return controller.transport.session.fetch(...args);
-    }
+    const active = controller?.transport;
+    if (!active) throw new Error("Chemical is not ready yet");
+    return (active.client ?? active.session).fetch(...args);
   }
 
   export async function createDataURL(url) {
@@ -389,7 +337,9 @@
     }
   }
 
-  function evaluateMath(rawQuery) {
+  let mathjs = null;
+
+  async function evaluateMath(rawQuery) {
     const query = rawQuery.toLowerCase();
     if (!isNaN(Number(query))) return null;
 
@@ -398,6 +348,8 @@
       .replace(/(\d\s*)in\b/g, "$1inch");
 
     try {
+      mathjs ??= import("mathjs");
+      const { evaluate } = await mathjs;
       const result = evaluate(normalized);
       const compactQuery = query.replace(/\s/g, "");
 
@@ -434,7 +386,7 @@
       return internalMatches;
     }
 
-    const mathResult = evaluateMath(trimmed);
+    const mathResult = await evaluateMath(trimmed);
     const mathItems = mathResult
       ? [{ type: "math", data: { equation: trimmed, result: mathResult } }]
       : [];
