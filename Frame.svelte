@@ -333,7 +333,7 @@
     });
   }
 
-  function unrewriteProxyUrl(candidate, client, activeFrame) {
+  function unrewriteUrl(candidate, client, activeFrame) {
     try {
       const fromClient = client?.unrewriteUrl?.(candidate);
       if (fromClient && !isSameOrigin(fromClient)) return String(fromClient);
@@ -376,7 +376,7 @@
       raw.startsWith(location.origin) ||
       (activeFrame?.prefix && raw.startsWith(activeFrame.prefix))
     ) {
-      const unrewritten = unrewriteProxyUrl(
+      const unrewritten = unrewriteUrl(
         new URL(raw, location.origin).href,
         client,
         activeFrame,
@@ -391,7 +391,7 @@
         ? new URL(raw, safeBase).href
         : new URL(raw).href;
       const resolved = isSameOrigin(candidate)
-        ? unrewriteProxyUrl(candidate, client, activeFrame)
+        ? unrewriteUrl(candidate, client, activeFrame)
         : candidate;
       return resolved ? toDisplayUrl(resolved) : "";
     } catch {
@@ -573,7 +573,7 @@
         icon = href;
       } else if (raw) {
         const unrewritten = isSameOrigin(href)
-          ? unrewriteProxyUrl(href, null, frame)
+          ? unrewriteUrl(href, null, frame)
           : "";
         const resolved = unrewritten || new URL(raw, targetUrl).href;
         if (resolved && !isSameOrigin(resolved)) {

@@ -1,13 +1,13 @@
 import { bootstrap } from "@mercuryworkshop/proxy-bootstrap";
 import express from "express";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const swPath = fileURLToPath(new URL("./sw.js", import.meta.url));
+const CONFIG_PATH = "/chemical.json";
 
 function resolveOptional(id) {
   try {
@@ -76,20 +76,46 @@ function serveDevtools(pathname, res) {
   return true;
 }
 
-const bootstrapConfig = {
-  scramjetBundlePath: "/scramjet/scramjet.js",
-  scramjetWasmPath: "/scramjet/scramjet.wasm",
-  scramjetUtilsBundlePath: "/scramjet/scramjet-utils.js",
-};
+function randomSegment() {
+  return crypto.randomBytes(8).toString("hex");
+}
+
+function randomChunk(ext) {
+  const n = Math.floor(Math.random() * 90000000) + 10000000;
+  return `chunk-${n}.${ext}`;
+}
+
+function makeBootstrapConfig() {
+  const scram = `/${randomSegment()}`;
+  const ctrl = `/${randomSegment()}`;
+  return {
+    scramjetBundlePath: `${scram}/${randomChunk("js")}`,
+    scramjetWasmPath: `${scram}/${randomChunk("wasm")}`,
+    scramjetUtilsBundlePath: `${scram}/${randomChunk("js")}`,
+    scramjetControllerApiPath: `${ctrl}/${randomChunk("js")}`,
+    scramjetControllerInjectPath: `${ctrl}/${randomChunk("js")}`,
+    scramjetControllerSwPath: `${ctrl}/${randomChunk("js")}`,
+  };
+}
 
 async function createProxyHandlers() {
+  const bootstrapConfig = makeBootstrapConfig();
   const { routeRequest, routeUpgrade } = await bootstrap(bootstrapConfig);
+  const clientConfig = JSON.stringify({
+    scramjetBundlePath: bootstrapConfig.scramjetBundlePath,
+    scramjetControllerApiPath: bootstrapConfig.scramjetControllerApiPath,
+    scramjetPath: bootstrapConfig.scramjetBundlePath,
+    wasmPath: bootstrapConfig.scramjetWasmPath,
+    injectPath: bootstrapConfig.scramjetControllerInjectPath,
+  });
 
   function middleware(req, res, next) {
     const pathname = req.url?.split("?")[0] ?? "";
 
-    if (pathname === "/sw.js") {
-      sendFile(res, swPath);
+    if (pathname === CONFIG_PATH) {
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      res.end(clientConfig);
       return;
     }
 
@@ -98,7 +124,7 @@ async function createProxyHandlers() {
     next();
   }
 
-  return { middleware, routeUpgrade };
+  return { middleware, routeUpgrade, bootstrapConfig };
 }
 
 export class Chemical {

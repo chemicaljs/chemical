@@ -22,9 +22,9 @@
   export const plugins = { InternalUrlsPlugin, ChiiPlugin };
 
   let controller;
-  let scramjetLoaded = $state(false);
-  let controllerLoaded = $state(false);
-  let initializing = false;
+  let scriptsPromise = null;
+  let configPromise = null;
+  let initStarted = false;
   let currentTransport = transport;
   let currentWisp = wisp;
   let extensionsPlugin = $state(null);
@@ -44,6 +44,70 @@
     return instance;
   }
 
+  async function loadConfig() {
+    if (configPromise) return configPromise;
+    configPromise = (async () => {
+      const res = await globalThis.fetch("/chemical.json", { cache: "no-store" });
+      if (!res.ok) {
+        throw new Error(`Failed to load Chemical config (${res.status})`);
+      }
+      return res.json();
+    })().catch((err) => {
+      configPromise = null;
+      throw err;
+    });
+    return configPromise;
+  }
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const selector = `script[data-chemical-src="${src.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+      const existing = document.querySelector(selector);
+      if (existing) {
+        if (existing.dataset.loaded === "true") return resolve();
+        existing.addEventListener("load", () => resolve(), { once: true });
+        existing.addEventListener(
+          "error",
+          () => reject(new Error(`Failed to load ${src}`)),
+          { once: true },
+        );
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = src;
+      script.async = false;
+      script.dataset.chemicalSrc = src;
+      script.addEventListener(
+        "load",
+        () => {
+          script.dataset.loaded = "true";
+          resolve();
+        },
+        { once: true },
+      );
+      script.addEventListener(
+        "error",
+        () => reject(new Error(`Failed to load ${src}`)),
+        { once: true },
+      );
+      document.head.appendChild(script);
+    });
+  }
+
+  function startScripts() {
+    if (scriptsPromise || typeof window === "undefined") return scriptsPromise;
+    scriptsPromise = (async () => {
+      const cfg = await loadConfig();
+      await loadScript(cfg.scramjetBundlePath);
+      await loadScript(cfg.scramjetControllerApiPath);
+      return cfg;
+    })().catch((err) => {
+      scriptsPromise = null;
+      throw err;
+    });
+    return scriptsPromise;
+  }
+
   function startBoot() {
     if (bootPromise || typeof window === "undefined") return bootPromise;
     bootPromise = Promise.all([
@@ -55,7 +119,7 @@
     return bootPromise;
   }
 
-  async function initialize() {
+  async function initialize(cfg = {}) {
     const [
       [registration, initialTransport],
       scramjetMod,
@@ -99,6 +163,11 @@
     controller = new controllerMod.Controller({
       serviceworker,
       transport: initialTransport,
+      config: {
+        scramjetPath: cfg.scramjetPath ?? cfg.scramjetBundlePath,
+        wasmPath: cfg.wasmPath,
+        injectPath: cfg.injectPath,
+      },
       scramjetConfig: scramjetMod.defaultConfig,
     });
 
@@ -139,14 +208,15 @@
   }
 
   $effect(() => {
+    if (initStarted || typeof window === "undefined") return;
+    initStarted = true;
     startBoot();
-  });
-
-  $effect(() => {
-    if (scramjetLoaded && controllerLoaded && !initializing) {
-      initializing = true;
-      initialize();
-    }
+    startScripts()
+      .then((cfg) => initialize(cfg))
+      .catch((err) => {
+        initStarted = false;
+        console.error("Chemical init error", err);
+      });
   });
 
   $effect(() => {
@@ -447,15 +517,3 @@
   }
 </script>
 
-<svelte:head>
-  <script
-    src="/scramjet/scramjet.js"
-    onload={() => (scramjetLoaded = true)}
-  ></script>
-  {#if scramjetLoaded}
-    <script
-      src="/controller/controller.api.js"
-      onload={() => (controllerLoaded = true)}
-    ></script>
-  {/if}
-</svelte:head>
