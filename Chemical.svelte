@@ -47,7 +47,7 @@
   async function loadConfig() {
     if (configPromise) return configPromise;
     configPromise = (async () => {
-      const res = await fetch("/chemical.json", { cache: "no-store" });
+      const res = await globalThis.fetch("/chemical.json", { cache: "no-store" });
       if (!res.ok) {
         throw new Error(`Failed to load Chemical config (${res.status})`);
       }

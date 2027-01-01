@@ -80,16 +80,21 @@ function randomSegment() {
   return crypto.randomBytes(8).toString("hex");
 }
 
+function randomChunk(ext) {
+  const n = Math.floor(Math.random() * 90000000) + 10000000;
+  return `chunk-${n}.${ext}`;
+}
+
 function makeBootstrapConfig() {
   const scram = `/${randomSegment()}`;
   const ctrl = `/${randomSegment()}`;
   return {
-    scramjetBundlePath: `${scram}/scramjet.js`,
-    scramjetWasmPath: `${scram}/scramjet.wasm`,
-    scramjetUtilsBundlePath: `${scram}/scramjet-utils.js`,
-    scramjetControllerApiPath: `${ctrl}/controller.api.js`,
-    scramjetControllerInjectPath: `${ctrl}/controller.inject.js`,
-    scramjetControllerSwPath: `${ctrl}/controller.sw.js`,
+    scramjetBundlePath: `${scram}/${randomChunk("js")}`,
+    scramjetWasmPath: `${scram}/${randomChunk("wasm")}`,
+    scramjetUtilsBundlePath: `${scram}/${randomChunk("js")}`,
+    scramjetControllerApiPath: `${ctrl}/${randomChunk("js")}`,
+    scramjetControllerInjectPath: `${ctrl}/${randomChunk("js")}`,
+    scramjetControllerSwPath: `${ctrl}/${randomChunk("js")}`,
   };
 }
 
